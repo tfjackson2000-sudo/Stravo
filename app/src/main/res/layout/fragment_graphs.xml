@@ -63,7 +63,7 @@
             android:background="@color/bg_card"
             android:gravity="center"
             android:padding="20dp"
-            android:text="No runs yet. Connect free Garmin sync in You → Settings or load sample runs on Progress."
+            android:text="No runs yet. Connect free Garmin sync in You → Settings to see your charts."
             android:textColor="@color/text_secondary"
             android:textSize="14sp"
             android:visibility="gone" />

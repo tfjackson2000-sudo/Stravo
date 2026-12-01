@@ -18,7 +18,13 @@
       athleteName: "",
       lastSyncMs: 0,
       geminiKey: "",
-      geminiModel: DEFAULT_GEMINI_MODEL
+      geminiModel: DEFAULT_GEMINI_MODEL,
+      profileAge: 0,
+      profileSex: "",
+      profileMaxHr: 0,
+      profileGoal: "",
+      profileDays: "",
+      profileNotes: ""
     },
     period: "year",
     chartMonths: 12,
@@ -301,12 +307,30 @@
     return n > 0 ? sum / n : 55;
   }
 
-  function inferMaxHr(runs) {
-    let peak = 0;
+  function detectMaxHrFromRuns(runs) {
+    const vals = [];
     for (const r of runs) {
-      if (r.maxHr > peak && r.maxHr <= 215) peak = r.maxHr;
+      if (r.maxHr >= 145 && r.maxHr <= 215) vals.push(r.maxHr);
     }
-    return peak >= 165 ? peak : 188;
+    if (!vals.length) return 0;
+    vals.sort((a, b) => b - a);
+    return vals.length >= 10 ? vals[1] : vals[0];
+  }
+
+  function resolveEffectiveMaxHr(runs = state.runs) {
+    if (state.prefs.profileMaxHr >= 140 && state.prefs.profileMaxHr <= 220) {
+      return state.prefs.profileMaxHr;
+    }
+    const detected = detectMaxHrFromRuns(runs);
+    if (detected >= 155) return detected;
+    if (state.prefs.profileAge >= 12 && state.prefs.profileAge <= 95) {
+      return Math.round(208 - 0.7 * state.prefs.profileAge);
+    }
+    return 188;
+  }
+
+  function inferMaxHr(runs) {
+    return resolveEffectiveMaxHr(runs);
   }
 
   function estimateRunVo2Max(r, restingHr, maxHr) {
@@ -827,10 +851,27 @@
     const u = unitLabel();
     const lines = [
       "You are an experienced, supportive, evidence-based running coach analyzing the user's real Garmin running history & health metrics.",
-      `Give concise, practical, personalized advice grounded directly in their numbers below. Use ${u} and min/${u}.`,
+      `Give concise, practical, personalized advice grounded directly in their numbers and profile below. Use ${u} and min/${u}.`,
       "Do not diagnose medical conditions; suggest seeing a professional if they mention sharp or persistent pain.",
       ""
     ];
+
+    const profParts = [];
+    if (state.prefs.profileAge > 0) profParts.push(`Age: ${state.prefs.profileAge}`);
+    if (state.prefs.profileSex) profParts.push(`Sex: ${state.prefs.profileSex}`);
+    const detectedMax = detectMaxHrFromRuns(state.runs);
+    const effMax = resolveEffectiveMaxHr(state.runs);
+    const maxSrc = state.prefs.profileMaxHr >= 140 ? "manual"
+      : (detectedMax >= 155 ? "auto-detected from Garmin runs" : "estimated");
+    profParts.push(`Max HR: ${Math.round(effMax)} bpm (${maxSrc})`);
+
+    lines.push("=== ATHLETE PROFILE & GOALS ===");
+    lines.push(profParts.join(" | "));
+    if (state.prefs.profileGoal) lines.push(`Goal: ${state.prefs.profileGoal}`);
+    if (state.prefs.profileDays) lines.push(`Weekly availability: ${state.prefs.profileDays}`);
+    if (state.prefs.profileNotes) lines.push(`Injuries / Notes: ${state.prefs.profileNotes}`);
+    lines.push("");
+
     if (!state.runs.length) {
       lines.push("ATHLETE DATA: No runs synced yet.");
       return lines.join("\n");
@@ -1121,7 +1162,7 @@
     // Load & Insights
     const loadEl = $("loadSummary");
     if (!state.runs.length) {
-      loadEl.textContent = "Sync runs or click Load Sample to see volume ramp, streaks, and aerobic efficiency.";
+      loadEl.textContent = "Sync your Garmin runs in You → Settings to see volume ramp, streaks, and aerobic efficiency.";
     } else {
       const ins = computeInsights(state.runs);
       const ramp = ins.acwr <= 0.01 ? "Building baseline"
@@ -1339,7 +1380,7 @@
     const hasWell = vo2Vals.some((v) => v !== null) || rhrVals.some((v) => v !== null);
     $("wellnessChartNote").textContent = hasWell
       ? `Blue = ${vo2Label} (left) • Cyan = Resting HR bpm (right)`
-      : "Sync with Intervals.icu (or load sample data) to see VO2 Max & Resting HR trends.";
+      : "Sync with Intervals.icu in You → Settings to see VO2 Max & Resting HR trends.";
 
     mountChart("wellness", "chartWellness", {
       type: "line",
@@ -1578,8 +1619,26 @@
     $("toggleMiles").checked = state.prefs.useMiles;
     $("toggleDark").checked = state.prefs.darkMode;
     $("inputIntervalsKey").value = state.prefs.intervalsKey;
+    $("inputProfileAge").value = state.prefs.profileAge > 0 ? state.prefs.profileAge : "";
+    $("inputProfileSex").value = state.prefs.profileSex || "";
+    $("inputProfileMaxHr").value = state.prefs.profileMaxHr > 0 ? state.prefs.profileMaxHr : "";
+    $("inputProfileGoal").value = state.prefs.profileGoal || "";
+    $("inputProfileDays").value = state.prefs.profileDays || "";
+    $("inputProfileNotes").value = state.prefs.profileNotes || "";
     $("inputGeminiKey").value = state.prefs.geminiKey;
     $("inputGeminiModel").value = state.prefs.geminiModel || DEFAULT_GEMINI_MODEL;
+
+    const detected = detectMaxHrFromRuns(state.runs);
+    const effective = resolveEffectiveMaxHr(state.runs);
+    if (state.prefs.profileMaxHr >= 140) {
+      $("profileDetectedMaxHr").textContent = `Using manual Max HR: ${state.prefs.profileMaxHr} bpm${detected >= 155 ? ` (detected from runs: ${Math.round(detected)} bpm)` : ""}`;
+    } else if (detected >= 155) {
+      $("profileDetectedMaxHr").textContent = `Auto-detected from your Garmin runs: ${Math.round(detected)} bpm`;
+    } else if (state.prefs.profileAge >= 12) {
+      $("profileDetectedMaxHr").textContent = `Estimated from age (Tanaka): ${Math.round(effective)} bpm`;
+    } else {
+      $("profileDetectedMaxHr").textContent = "Will auto-detect from Garmin runs once synced (or enter manually).";
+    }
 
     if (state.prefs.intervalsKey) {
       const who = state.prefs.athleteName ? `Connected as ${state.prefs.athleteName}` : "API Key Saved";
@@ -1638,8 +1697,20 @@
     };
     $("btnTopSync").addEventListener("click", quickSync);
     $("btnDashSync").addEventListener("click", quickSync);
-    $("btnDashSample").addEventListener("click", seedSampleData);
-    $("btnSettingsSample").addEventListener("click", seedSampleData);
+
+    $("btnSaveProfile").addEventListener("click", () => {
+      const age = parseInt($("inputProfileAge").value, 10);
+      const maxHr = parseInt($("inputProfileMaxHr").value, 10);
+      state.prefs.profileAge = isFinite(age) && age > 0 && age <= 110 ? age : 0;
+      state.prefs.profileSex = $("inputProfileSex").value.trim();
+      state.prefs.profileMaxHr = isFinite(maxHr) && maxHr >= 140 && maxHr <= 220 ? maxHr : 0;
+      state.prefs.profileGoal = $("inputProfileGoal").value.trim();
+      state.prefs.profileDays = $("inputProfileDays").value.trim();
+      state.prefs.profileNotes = $("inputProfileNotes").value.trim();
+      savePrefs();
+      renderAll();
+      toast("Athlete profile saved!");
+    });
 
     $("periodChips").querySelectorAll(".chip").forEach((btn) => {
       btn.addEventListener("click", () => {

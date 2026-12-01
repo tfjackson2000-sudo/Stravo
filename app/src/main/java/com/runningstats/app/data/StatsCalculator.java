@@ -374,23 +374,58 @@ public class StatsCalculator {
         return n > 0 ? (sum / n) : 55.0;
     }
 
-    private static double inferMaxHr(List<RunActivity> allRuns) {
-        double peak = 0.0;
-        if (allRuns != null) {
-            for (RunActivity r : allRuns) {
-                if (r.maxHeartrate > peak && r.maxHeartrate <= 215.0) {
-                    peak = r.maxHeartrate;
-                }
+    /**
+     * Detects realistic Max HR from Garmin run data (uses 2nd-highest max HR when 10+ HR runs exist
+     * to filter single optical-sensor cadence-lock spikes).
+     */
+    public static double detectMaxHrFromRuns(List<RunActivity> allRuns) {
+        if (allRuns == null || allRuns.isEmpty()) return 0.0;
+        List<Double> maxHrs = new ArrayList<>();
+        for (RunActivity r : allRuns) {
+            if (r.maxHeartrate >= 145.0 && r.maxHeartrate <= 215.0) {
+                maxHrs.add(r.maxHeartrate);
             }
         }
-        return peak >= 165.0 ? peak : 188.0;
+        if (maxHrs.isEmpty()) return 0.0;
+        maxHrs.sort(Comparator.reverseOrder());
+        if (maxHrs.size() >= 10) {
+            return maxHrs.get(1);
+        }
+        return maxHrs.get(0);
+    }
+
+    /**
+     * Resolves effective Max HR in priority order:
+     * 1) Manual user override in Settings
+     * 2) Auto-detected from Garmin run history
+     * 3) Tanaka age formula (208 - 0.7 * age)
+     * 4) Default fallback (188 bpm)
+     */
+    public static double resolveEffectiveMaxHr(PrefsManager prefs, List<RunActivity> allRuns) {
+        if (prefs != null && prefs.getProfileMaxHr() >= 140) {
+            return prefs.getProfileMaxHr();
+        }
+        double detected = detectMaxHrFromRuns(allRuns);
+        if (detected >= 155.0) {
+            return detected;
+        }
+        if (prefs != null && prefs.getProfileAge() >= 12 && prefs.getProfileAge() <= 95) {
+            return Math.round(208.0 - (0.7 * prefs.getProfileAge()));
+        }
+        return 188.0;
+    }
+
+    private static double inferMaxHr(List<RunActivity> allRuns) {
+        double detected = detectMaxHrFromRuns(allRuns);
+        return detected >= 155.0 ? detected : 188.0;
     }
 
     public static WellnessSummary computeWellnessSummary(
             List<WellnessEntry> periodEntries,
             List<RunActivity> periodRuns,
             List<RunActivity> allRuns,
-            List<WellnessEntry> allWellness
+            List<WellnessEntry> allWellness,
+            PrefsManager prefs
     ) {
         WellnessSummary s = new WellnessSummary();
         double vo2Sum = 0.0;
@@ -443,9 +478,8 @@ public class StatsCalculator {
         if (vo2Count > 0) {
             s.avgVo2max = vo2Sum / vo2Count;
         } else if (periodRuns != null && !periodRuns.isEmpty()) {
-            // Fallback: estimate running VO2 Max from pace & heart rate when Garmin omits vo2max
             double rhr = inferBaselineRestingHr(allWellness);
-            double mhr = inferMaxHr(allRuns);
+            double mhr = resolveEffectiveMaxHr(prefs, allRuns);
             double estSum = 0.0;
             int estN = 0;
             for (RunActivity r : periodRuns) {
@@ -472,8 +506,17 @@ public class StatsCalculator {
         return s;
     }
 
+    public static WellnessSummary computeWellnessSummary(
+            List<WellnessEntry> periodEntries,
+            List<RunActivity> periodRuns,
+            List<RunActivity> allRuns,
+            List<WellnessEntry> allWellness
+    ) {
+        return computeWellnessSummary(periodEntries, periodRuns, allRuns, allWellness, null);
+    }
+
     public static WellnessSummary computeWellnessSummary(List<WellnessEntry> entries) {
-        return computeWellnessSummary(entries, Collections.emptyList(), Collections.emptyList(), entries);
+        return computeWellnessSummary(entries, Collections.emptyList(), Collections.emptyList(), entries, null);
     }
 
     public static List<RunActivity> filterByPeriod(List<RunActivity> allRuns, int periodIndex) {
@@ -678,7 +721,12 @@ public class StatsCalculator {
         return new ArrayList<>(map.values());
     }
 
-    public static List<MonthlyWellnessPoint> computeMonthlyWellness(List<WellnessEntry> entries, List<RunActivity> allRuns, int maxMonths) {
+    public static List<MonthlyWellnessPoint> computeMonthlyWellness(
+            List<WellnessEntry> entries,
+            List<RunActivity> allRuns,
+            int maxMonths,
+            PrefsManager prefs
+    ) {
         YearMonth current = YearMonth.now();
         YearMonth startYm;
         if (maxMonths > 0) {
@@ -734,7 +782,7 @@ public class StatsCalculator {
         // If Garmin wellness had no vo2max values, populate monthly VO2 Max estimates from runs
         if (!hasGarminVo2 && allRuns != null && !allRuns.isEmpty()) {
             double rhr = inferBaselineRestingHr(entries);
-            double mhr = inferMaxHr(allRuns);
+            double mhr = resolveEffectiveMaxHr(prefs, allRuns);
             for (RunActivity r : allRuns) {
                 MonthlyWellnessPoint mp = map.get(r.getYearMonth());
                 if (mp != null) {
@@ -749,6 +797,10 @@ public class StatsCalculator {
         return new ArrayList<>(map.values());
     }
 
+    public static List<MonthlyWellnessPoint> computeMonthlyWellness(List<WellnessEntry> entries, List<RunActivity> allRuns, int maxMonths) {
+        return computeMonthlyWellness(entries, allRuns, maxMonths, null);
+    }
+
     public static List<Integer> getAvailableYears(List<RunActivity> allRuns) {
         Set<Integer> set = new HashSet<>();
         if (allRuns != null) {
@@ -761,12 +813,28 @@ public class StatsCalculator {
         return years;
     }
 
-    public static String buildAiCoachContext(List<RunActivity> allRuns, List<WellnessEntry> wellness, boolean useMiles) {
+    public static String buildAiCoachContext(List<RunActivity> allRuns, List<WellnessEntry> wellness, PrefsManager prefs) {
+        boolean useMiles = prefs != null && prefs.useMiles();
         String unit = useMiles ? "mi" : "km";
         StringBuilder sb = new StringBuilder();
         sb.append("You are an experienced, supportive, evidence-based running coach analyzing the user's real Garmin running history & health metrics.\n");
-        sb.append("Give concise, practical, personalized advice grounded directly in their numbers below. Use ").append(unit).append(" and min/").append(unit).append(".\n");
+        sb.append("Give concise, practical, personalized advice grounded directly in their numbers and profile below. Use ").append(unit).append(" and min/").append(unit).append(".\n");
         sb.append("Do not diagnose medical conditions; suggest seeing a professional if they mention sharp or persistent pain.\n\n");
+
+        if (prefs != null) {
+            StringBuilder prof = new StringBuilder();
+            if (prefs.getProfileAge() > 0) prof.append("Age: ").append(prefs.getProfileAge()).append(" | ");
+            if (!prefs.getProfileSex().isEmpty()) prof.append("Sex: ").append(prefs.getProfileSex()).append(" | ");
+            double effMaxHr = resolveEffectiveMaxHr(prefs, allRuns);
+            String maxHrSource = prefs.getProfileMaxHr() >= 140 ? "manual"
+                    : (detectMaxHrFromRuns(allRuns) >= 155.0 ? "auto-detected from Garmin runs" : "estimated");
+            prof.append(String.format(Locale.US, "Max HR: %.0f bpm (%s)", effMaxHr, maxHrSource));
+            if (!prefs.getProfileGoal().isEmpty()) prof.append("\nGoal: ").append(prefs.getProfileGoal());
+            if (!prefs.getProfileDaysPerWeek().isEmpty()) prof.append("\nWeekly availability: ").append(prefs.getProfileDaysPerWeek());
+            if (!prefs.getProfileNotes().isEmpty()) prof.append("\nInjuries / Notes: ").append(prefs.getProfileNotes());
+
+            sb.append("=== ATHLETE PROFILE & GOALS ===\n").append(prof).append("\n\n");
+        }
 
         if (allRuns == null || allRuns.isEmpty()) {
             sb.append("ATHLETE DATA: No runs synced yet.\n");
@@ -824,7 +892,7 @@ public class StatsCalculator {
             }
         }
 
-        WellnessSummary ws = computeWellnessSummary(wellness, allRuns, allRuns, wellness);
+        WellnessSummary ws = computeWellnessSummary(wellness, allRuns, allRuns, wellness, prefs);
         if (ws.entryCount > 0 || ws.avgVo2max > 0) {
             sb.append("\n=== GARMIN HEALTH & WELLNESS ===\n");
             if (ws.avgVo2max > 0) {

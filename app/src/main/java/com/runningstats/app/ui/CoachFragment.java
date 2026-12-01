@@ -152,7 +152,7 @@ public class CoachFragment extends Fragment implements RefreshableFragment {
             try {
                 List<RunActivity> allRuns = host.getDb().getAllRuns();
                 List<WellnessEntry> allWellness = host.getDb().getAllWellness();
-                String context = StatsCalculator.buildAiCoachContext(allRuns, allWellness, useMiles);
+                String context = StatsCalculator.buildAiCoachContext(allRuns, allWellness, host.getPrefs());
                 String reply = GeminiClient.askCoach(host.getPrefs(), context, snapshot, statusMsg ->
                         mainHandler.post(() -> {
                             if (isAdded()) {

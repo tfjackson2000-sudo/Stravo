@@ -15,6 +15,14 @@ public class PrefsManager {
     private static final String KEY_GEMINI_API_KEY = "gemini_api_key";
     private static final String KEY_GEMINI_MODEL = "gemini_model_v2";
 
+    // Optional Athlete Profile & Coaching Goals
+    private static final String KEY_PROFILE_AGE = "profile_age";
+    private static final String KEY_PROFILE_SEX = "profile_sex";
+    private static final String KEY_PROFILE_MAX_HR = "profile_max_hr";
+    private static final String KEY_PROFILE_GOAL = "profile_goal";
+    private static final String KEY_PROFILE_DAYS_PER_WEEK = "profile_days_per_week";
+    private static final String KEY_PROFILE_NOTES = "profile_notes";
+
     public static final String DEFAULT_GEMINI_MODEL = "gemini-pro-latest";
 
     private final SharedPreferences prefs;
@@ -97,5 +105,55 @@ public class PrefsManager {
     public void setGeminiModel(String model) {
         String clean = (model == null || model.trim().isEmpty()) ? DEFAULT_GEMINI_MODEL : model.trim();
         prefs.edit().putString(KEY_GEMINI_MODEL, clean).apply();
+    }
+
+    // ---------- Athlete Profile ----------
+
+    public int getProfileAge() {
+        return prefs.getInt(KEY_PROFILE_AGE, 0);
+    }
+
+    public void setProfileAge(int age) {
+        prefs.edit().putInt(KEY_PROFILE_AGE, Math.max(0, Math.min(110, age))).apply();
+    }
+
+    public String getProfileSex() {
+        return prefs.getString(KEY_PROFILE_SEX, "");
+    }
+
+    public void setProfileSex(String sex) {
+        prefs.edit().putString(KEY_PROFILE_SEX, sex != null ? sex.trim() : "").apply();
+    }
+
+    public int getProfileMaxHr() {
+        return prefs.getInt(KEY_PROFILE_MAX_HR, 0);
+    }
+
+    public void setProfileMaxHr(int maxHr) {
+        prefs.edit().putInt(KEY_PROFILE_MAX_HR, (maxHr >= 140 && maxHr <= 220) ? maxHr : 0).apply();
+    }
+
+    public String getProfileGoal() {
+        return prefs.getString(KEY_PROFILE_GOAL, "");
+    }
+
+    public void setProfileGoal(String goal) {
+        prefs.edit().putString(KEY_PROFILE_GOAL, goal != null ? goal.trim() : "").apply();
+    }
+
+    public String getProfileDaysPerWeek() {
+        return prefs.getString(KEY_PROFILE_DAYS_PER_WEEK, "");
+    }
+
+    public void setProfileDaysPerWeek(String days) {
+        prefs.edit().putString(KEY_PROFILE_DAYS_PER_WEEK, days != null ? days.trim() : "").apply();
+    }
+
+    public String getProfileNotes() {
+        return prefs.getString(KEY_PROFILE_NOTES, "");
+    }
+
+    public void setProfileNotes(String notes) {
+        prefs.edit().putString(KEY_PROFILE_NOTES, notes != null ? notes.trim() : "").apply();
     }
 }

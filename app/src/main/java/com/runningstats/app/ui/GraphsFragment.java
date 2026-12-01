@@ -354,7 +354,10 @@ public class GraphsFragment extends Fragment implements RefreshableFragment {
     }
 
     private void renderWellnessChart(List<WellnessEntry> allWellness, List<RunActivity> allRuns, int vo2Color, int rhrColor, int axisColor) {
-        List<StatsCalculator.MonthlyWellnessPoint> months = StatsCalculator.computeMonthlyWellness(allWellness, allRuns, selectedMonths);
+        List<StatsCalculator.MonthlyWellnessPoint> months = StatsCalculator.computeMonthlyWellness(
+                allWellness, allRuns, selectedMonths,
+                (getActivity() instanceof MainActivity) ? ((MainActivity) getActivity()).getPrefs() : null
+        );
         List<Entry> vo2Entries = new ArrayList<>();
         List<Entry> rhrEntries = new ArrayList<>();
         List<String> labels = new ArrayList<>();

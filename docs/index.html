@@ -40,7 +40,6 @@
           </div>
           <div class="btn-row">
             <button id="btnDashSync" class="btn btn-primary">Connect</button>
-            <button id="btnDashSample" class="btn btn-ghost">Load Sample</button>
           </div>
         </div>
         <div class="snapshots-table">
@@ -152,7 +151,7 @@
       <div class="two-col-desktop">
         <div class="card">
           <h2>Fitness &amp; Relative Load</h2>
-          <div id="loadSummary" class="info-list muted">Sync runs or click Load Sample to see volume ramp, streaks, and aerobic efficiency.</div>
+          <div id="loadSummary" class="info-list muted">Sync your Garmin runs in You → Settings to see volume ramp, streaks, and aerobic efficiency.</div>
         </div>
         <div class="card">
           <h2>Best Efforts &amp; Highlights</h2>
@@ -175,7 +174,7 @@
       </div>
 
       <div id="chartsEmpty" class="card empty-banner hidden">
-        No runs yet. Connect free Garmin sync in <strong>You → Settings</strong> or click <strong>Load Sample</strong> on Progress.
+        No runs yet. Connect free Garmin sync in <strong>You → Settings</strong> to view your charts.
       </div>
 
       <div class="card">
@@ -299,6 +298,33 @@
         </div>
       </div>
 
+      <div class="card">
+        <h2>Athlete Profile &amp; Goals (Optional)</h2>
+        <p class="muted small">Helps the AI Coach tailor advice, HR zones, and VO2 Max estimates. Stored only in your browser.</p>
+        <div class="two-col-desktop">
+          <div>
+            <label class="field-label" for="inputProfileAge">Age</label>
+            <input type="number" id="inputProfileAge" class="input" placeholder="e.g. 34" min="10" max="100" />
+          </div>
+          <div>
+            <label class="field-label" for="inputProfileSex">Sex (optional)</label>
+            <input type="text" id="inputProfileSex" class="input" placeholder="e.g. Male / Female" />
+          </div>
+        </div>
+        <label class="field-label" for="inputProfileMaxHr">Max HR Override (leave blank to auto-detect from Garmin runs)</label>
+        <input type="number" id="inputProfileMaxHr" class="input" placeholder="Auto-detected from runs" min="140" max="220" />
+        <p id="profileDetectedMaxHr" class="accent-note" style="margin-top: 6px; margin-bottom: 0;">Max HR: Auto-detected from Garmin runs</p>
+        <label class="field-label" for="inputProfileGoal">Current Running Goal</label>
+        <input type="text" id="inputProfileGoal" class="input" placeholder="e.g. Sub-45 10K in May or build aerobic base" />
+        <label class="field-label" for="inputProfileDays">Days / Week Available</label>
+        <input type="text" id="inputProfileDays" class="input" placeholder="e.g. 4 days/week, long run Sundays" />
+        <label class="field-label" for="inputProfileNotes">Injuries / Coaching Notes</label>
+        <input type="text" id="inputProfileNotes" class="input" placeholder="e.g. Left calf gets tight on back-to-back speed days" />
+        <div class="btn-row">
+          <button id="btnSaveProfile" class="btn btn-primary">Save Athlete Profile</button>
+        </div>
+      </div>
+
       <div class="two-col-desktop">
         <div class="card">
           <h2>AI Running Coach (Gemini API)</h2>
@@ -318,7 +344,7 @@
         <div class="card">
           <h2>Direct Garmin CSV &amp; Local Data</h2>
           <p class="muted small">
-            Prefer offline import? Upload <code>Activities.csv</code> exported from Garmin Connect, or load 3 years of sample data to explore.
+            Prefer offline import? Upload <code>Activities.csv</code> exported from Garmin Connect.
           </p>
           <div class="btn-row wrap">
             <label class="btn btn-outline file-btn">
@@ -333,7 +359,6 @@
           <p id="csvStatus" class="muted small hidden"></p>
           <hr class="sep" />
           <div class="btn-row wrap">
-            <button id="btnSettingsSample" class="btn btn-outline">Load Sample Data</button>
             <button id="btnClearRuns" class="btn btn-outline danger">Clear Local Runs</button>
             <button id="btnRemoveKey" class="btn btn-ghost">Remove Intervals Key</button>
           </div>

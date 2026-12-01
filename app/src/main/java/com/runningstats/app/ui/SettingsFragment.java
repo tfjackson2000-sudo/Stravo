@@ -22,7 +22,12 @@ import com.google.android.material.textfield.TextInputEditText;
 import com.runningstats.app.MainActivity;
 import com.runningstats.app.R;
 import com.runningstats.app.data.PrefsManager;
+import com.runningstats.app.data.StatsCalculator;
+import com.runningstats.app.model.RunActivity;
 import com.runningstats.app.util.FormatUtils;
+
+import java.util.List;
+import java.util.Locale;
 
 public class SettingsFragment extends Fragment implements RefreshableFragment {
 
@@ -37,11 +42,19 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
     private MaterialButton btnImportCsv;
     private TextView tvCsvStatus;
 
+    private TextInputEditText etProfileAge;
+    private TextInputEditText etProfileSex;
+    private TextInputEditText etProfileMaxHr;
+    private TextView tvDetectedMaxHr;
+    private TextInputEditText etProfileGoal;
+    private TextInputEditText etProfileDays;
+    private TextInputEditText etProfileNotes;
+    private MaterialButton btnSaveProfile;
+
     private TextInputEditText etGeminiKey;
     private TextInputEditText etGeminiModel;
     private MaterialButton btnSaveAi;
 
-    private MaterialButton btnSeedSample;
     private MaterialButton btnClearData;
     private MaterialButton btnDisconnect;
 
@@ -81,11 +94,19 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         btnImportCsv = view.findViewById(R.id.btnImportCsv);
         tvCsvStatus = view.findViewById(R.id.tvCsvStatus);
 
+        etProfileAge = view.findViewById(R.id.etProfileAge);
+        etProfileSex = view.findViewById(R.id.etProfileSex);
+        etProfileMaxHr = view.findViewById(R.id.etProfileMaxHr);
+        tvDetectedMaxHr = view.findViewById(R.id.tvDetectedMaxHr);
+        etProfileGoal = view.findViewById(R.id.etProfileGoal);
+        etProfileDays = view.findViewById(R.id.etProfileDays);
+        etProfileNotes = view.findViewById(R.id.etProfileNotes);
+        btnSaveProfile = view.findViewById(R.id.btnSaveProfile);
+
         etGeminiKey = view.findViewById(R.id.etGeminiKey);
         etGeminiModel = view.findViewById(R.id.etGeminiModel);
         btnSaveAi = view.findViewById(R.id.btnSaveAi);
 
-        btnSeedSample = view.findViewById(R.id.btnSeedSample);
         btnClearData = view.findViewById(R.id.btnClearData);
         btnDisconnect = view.findViewById(R.id.btnDisconnect);
 
@@ -127,20 +148,26 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
 
         btnImportCsv.setOnClickListener(v -> csvPickerLauncher.launch(new String[]{"text/*", "application/octet-stream", "*/*"}));
 
+        btnSaveProfile.setOnClickListener(v -> {
+            MainActivity host = getHostActivity();
+            if (host == null) return;
+            PrefsManager prefs = host.getPrefs();
+            prefs.setProfileAge(parseIntSafe(getText(etProfileAge)));
+            prefs.setProfileSex(getText(etProfileSex));
+            prefs.setProfileMaxHr(parseIntSafe(getText(etProfileMaxHr)));
+            prefs.setProfileGoal(getText(etProfileGoal));
+            prefs.setProfileDaysPerWeek(getText(etProfileDays));
+            prefs.setProfileNotes(getText(etProfileNotes));
+            Toast.makeText(requireContext(), "Athlete profile saved!", Toast.LENGTH_SHORT).show();
+            refreshData();
+        });
+
         btnSaveAi.setOnClickListener(v -> {
             MainActivity host = getHostActivity();
             if (host == null) return;
             host.getPrefs().setGeminiApiKey(getText(etGeminiKey));
             host.getPrefs().setGeminiModel(getText(etGeminiModel));
             Toast.makeText(requireContext(), "AI Coach settings saved!", Toast.LENGTH_SHORT).show();
-        });
-
-        btnSeedSample.setOnClickListener(v -> {
-            MainActivity host = getHostActivity();
-            if (host == null) return;
-            int count = host.getDb().seedSampleRuns();
-            Toast.makeText(requireContext(), "Loaded " + count + " sample runs.", Toast.LENGTH_SHORT).show();
-            refreshData();
         });
 
         btnClearData.setOnClickListener(v -> new MaterialAlertDialogBuilder(requireContext())
@@ -172,6 +199,14 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         PrefsManager prefs = host.getPrefs();
         switchUseMiles.setChecked(prefs.useMiles());
         etIntervalsKey.setText(prefs.getIntervalsApiKey());
+
+        etProfileAge.setText(prefs.getProfileAge() > 0 ? String.valueOf(prefs.getProfileAge()) : "");
+        etProfileSex.setText(prefs.getProfileSex());
+        etProfileMaxHr.setText(prefs.getProfileMaxHr() > 0 ? String.valueOf(prefs.getProfileMaxHr()) : "");
+        etProfileGoal.setText(prefs.getProfileGoal());
+        etProfileDays.setText(prefs.getProfileDaysPerWeek());
+        etProfileNotes.setText(prefs.getProfileNotes());
+
         etGeminiKey.setText(prefs.getGeminiApiKey());
         etGeminiModel.setText(prefs.getGeminiModel());
         refreshData();
@@ -182,7 +217,8 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         MainActivity host = getHostActivity();
         if (host == null || !isAdded()) return;
         PrefsManager prefs = host.getPrefs();
-        int runCount = host.getDb().getRunCount();
+        List<RunActivity> allRuns = host.getDb().getAllRuns();
+        int runCount = allRuns.size();
 
         if (prefs.isIntervalsConnected()) {
             String name = prefs.getAthleteName();
@@ -191,6 +227,23 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
                     + FormatUtils.formatTimestamp(prefs.getLastSyncMs()) + ")");
         } else {
             tvConnectionStatus.setText("Status: Not connected • " + runCount + " runs stored locally");
+        }
+
+        double detected = StatsCalculator.detectMaxHrFromRuns(allRuns);
+        double effective = StatsCalculator.resolveEffectiveMaxHr(prefs, allRuns);
+        if (prefs.getProfileMaxHr() >= 140) {
+            tvDetectedMaxHr.setText(String.format(
+                    Locale.US,
+                    "Using manual Max HR: %d bpm%s",
+                    prefs.getProfileMaxHr(),
+                    detected >= 155.0 ? String.format(Locale.US, " (detected from runs: %.0f bpm)", detected) : ""
+            ));
+        } else if (detected >= 155.0) {
+            tvDetectedMaxHr.setText(String.format(Locale.US, "Auto-detected from your Garmin runs: %.0f bpm", detected));
+        } else if (prefs.getProfileAge() >= 12) {
+            tvDetectedMaxHr.setText(String.format(Locale.US, "Estimated from age (Tanaka): %.0f bpm", effective));
+        } else {
+            tvDetectedMaxHr.setText("Will auto-detect from Garmin runs once synced (or enter manually).");
         }
     }
 
@@ -259,6 +312,15 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
                 refreshData();
             }
         });
+    }
+
+    private int parseIntSafe(String raw) {
+        if (raw == null || raw.isEmpty()) return 0;
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     private String getText(TextInputEditText et) {

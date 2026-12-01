@@ -38,7 +38,6 @@ public class DashboardFragment extends Fragment implements RefreshableFragment {
     private TextView tvSyncStatus;
     private TextView tvSyncSubtitle;
     private MaterialButton btnSyncNow;
-    private MaterialButton btnLoadDemo;
     private ChipGroup chipGroupPeriod;
 
     private TextView tvStatDistance;
@@ -86,7 +85,6 @@ public class DashboardFragment extends Fragment implements RefreshableFragment {
         tvSyncStatus = view.findViewById(R.id.tvSyncStatus);
         tvSyncSubtitle = view.findViewById(R.id.tvSyncSubtitle);
         btnSyncNow = view.findViewById(R.id.btnSyncNow);
-        btnLoadDemo = view.findViewById(R.id.btnLoadDemo);
         chipGroupPeriod = view.findViewById(R.id.chipGroupPeriod);
 
         tvStatDistance = view.findViewById(R.id.tvStatDistance);
@@ -112,14 +110,6 @@ public class DashboardFragment extends Fragment implements RefreshableFragment {
             } else {
                 triggerSync();
             }
-        });
-
-        btnLoadDemo.setOnClickListener(v -> {
-            MainActivity host = getHostActivity();
-            if (host == null) return;
-            int count = host.getDb().seedSampleRuns();
-            Toast.makeText(requireContext(), "Loaded " + count + " sample runs & 3 years of health data!", Toast.LENGTH_SHORT).show();
-            refreshData();
         });
 
         chipGroupPeriod.setOnCheckedStateChangeListener((group, checkedIds) -> {
@@ -264,7 +254,7 @@ public class DashboardFragment extends Fragment implements RefreshableFragment {
         tvHealthPeriodTitle.setText("Garmin Health & Readiness (" + periodName + ")");
         List<WellnessEntry> periodWellness = StatsCalculator.filterWellnessByPeriod(allWellness, selectedPeriod);
         StatsCalculator.WellnessSummary ws = StatsCalculator.computeWellnessSummary(
-                periodWellness, periodRuns, allRuns, allWellness
+                periodWellness, periodRuns, allRuns, allWellness, prefs
         );
 
         if (ws.avgVo2max > 0) {
@@ -317,7 +307,7 @@ public class DashboardFragment extends Fragment implements RefreshableFragment {
 
         // Training Load & Insights
         if (allRuns.isEmpty()) {
-            tvLoadSummary.setText("Sync runs or tap Load Sample to see your volume ramp, streaks, and aerobic efficiency.");
+            tvLoadSummary.setText("Sync your Garmin runs in You → Settings to see your volume ramp, streaks, and aerobic efficiency.");
         } else {
             StatsCalculator.TrainingInsights ins = StatsCalculator.computeInsights(allRuns);
             String rampLabel;
