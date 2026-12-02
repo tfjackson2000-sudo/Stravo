@@ -22,6 +22,9 @@ public class PrefsManager {
     private static final String KEY_PROFILE_GOAL = "profile_goal";
     private static final String KEY_PROFILE_DAYS_PER_WEEK = "profile_days_per_week";
     private static final String KEY_PROFILE_NOTES = "profile_notes";
+    private static final String KEY_WEATHER_CITY = "weather_city";
+    private static final String KEY_WEATHER_LAT = "weather_lat";
+    private static final String KEY_WEATHER_LON = "weather_lon";
 
     public static final String DEFAULT_GEMINI_MODEL = "gemini-pro-latest";
 
@@ -155,5 +158,34 @@ public class PrefsManager {
 
     public void setProfileNotes(String notes) {
         prefs.edit().putString(KEY_PROFILE_NOTES, notes != null ? notes.trim() : "").apply();
+    }
+
+    public String getWeatherCity() {
+        return prefs.getString(KEY_WEATHER_CITY, "");
+    }
+
+    public void setWeatherCity(String city) {
+        prefs.edit().putString(KEY_WEATHER_CITY, city != null ? city.trim() : "").apply();
+    }
+
+    public double getWeatherLat() {
+        return Double.longBitsToDouble(prefs.getLong(KEY_WEATHER_LAT, Double.doubleToRawLongBits(Double.NaN)));
+    }
+
+    public double getWeatherLon() {
+        return Double.longBitsToDouble(prefs.getLong(KEY_WEATHER_LON, Double.doubleToRawLongBits(Double.NaN)));
+    }
+
+    public boolean hasWeatherCoords() {
+        double lat = getWeatherLat();
+        double lon = getWeatherLon();
+        return !Double.isNaN(lat) && !Double.isNaN(lon);
+    }
+
+    public void setWeatherCoords(double lat, double lon) {
+        prefs.edit()
+                .putLong(KEY_WEATHER_LAT, Double.doubleToRawLongBits(lat))
+                .putLong(KEY_WEATHER_LON, Double.doubleToRawLongBits(lon))
+                .apply();
     }
 }

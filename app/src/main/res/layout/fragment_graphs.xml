@@ -163,6 +163,40 @@
                 android:textSize="13sp" />
         </LinearLayout>
 
+        <!-- CARD 3B: Weather Impact on Pace & HR -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="@color/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Weather Impact on Pace &amp; HR"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvWeatherBreakdown"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:lineSpacingExtra="5dp"
+                android:text="Enter your Home City in You → Settings and tap Fetch Weather to analyze temperature, wind &amp; rain."
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+
+            <com.github.mikephil.charting.charts.BarChart
+                android:id="@+id/chartWeatherEff"
+                android:layout_width="match_parent"
+                android:layout_height="190dp"
+                android:layout_marginTop="10dp" />
+        </LinearLayout>
+
         <!-- CHART 4: Garmin VO2 Max & Resting HR Over Time -->
         <LinearLayout
             android:layout_width="match_parent"

@@ -73,6 +73,8 @@ public class CoachFragment extends Fragment implements RefreshableFragment {
 
         bindQuickChip(view.findViewById(R.id.chipPromptHrPace),
                 "Analyze my heart rate compared to pace over time, my aerobic efficiency, and my Garmin VO2 Max / resting HR / HRV. Am I getting aerobically fitter?");
+        bindQuickChip(view.findViewById(R.id.chipPromptWeather),
+                "How do temperature, humidity, wind, and rain affect my running pace and heart rate, and how should I adjust my pacing in tough weather?");
         bindQuickChip(view.findViewById(R.id.chipPromptMonth),
                 "Review my running over the last 4 weeks. What looks strong and what should I adjust?");
         bindQuickChip(view.findViewById(R.id.chipPromptYears),

@@ -49,7 +49,10 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
     private TextInputEditText etProfileGoal;
     private TextInputEditText etProfileDays;
     private TextInputEditText etProfileNotes;
+    private TextInputEditText etWeatherCity;
     private MaterialButton btnSaveProfile;
+    private MaterialButton btnFetchWeather;
+    private TextView tvWeatherStatus;
 
     private TextInputEditText etGeminiKey;
     private TextInputEditText etGeminiModel;
@@ -101,7 +104,10 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         etProfileGoal = view.findViewById(R.id.etProfileGoal);
         etProfileDays = view.findViewById(R.id.etProfileDays);
         etProfileNotes = view.findViewById(R.id.etProfileNotes);
+        etWeatherCity = view.findViewById(R.id.etWeatherCity);
         btnSaveProfile = view.findViewById(R.id.btnSaveProfile);
+        btnFetchWeather = view.findViewById(R.id.btnFetchWeather);
+        tvWeatherStatus = view.findViewById(R.id.tvWeatherStatus);
 
         etGeminiKey = view.findViewById(R.id.etGeminiKey);
         etGeminiModel = view.findViewById(R.id.etGeminiModel);
@@ -158,8 +164,37 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
             prefs.setProfileGoal(getText(etProfileGoal));
             prefs.setProfileDaysPerWeek(getText(etProfileDays));
             prefs.setProfileNotes(getText(etProfileNotes));
+            prefs.setWeatherCity(getText(etWeatherCity));
             Toast.makeText(requireContext(), "Athlete profile saved!", Toast.LENGTH_SHORT).show();
             refreshData();
+        });
+
+        btnFetchWeather.setOnClickListener(v -> {
+            MainActivity host = getHostActivity();
+            if (host == null) return;
+            String city = getText(etWeatherCity);
+            if (city.isEmpty() && !host.getPrefs().hasWeatherCoords()) {
+                Toast.makeText(requireContext(), "Enter your Home City (e.g. Swansea, UK) first.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            tvWeatherStatus.setVisibility(View.VISIBLE);
+            tvWeatherStatus.setText("Fetching historical weather...");
+            btnFetchWeather.setEnabled(false);
+            host.fetchWeatherForRuns(city, new MainActivity.SyncCallback() {
+                @Override
+                public void onProgress(String message) {
+                    if (isAdded()) tvWeatherStatus.setText(message);
+                }
+
+                @Override
+                public void onComplete(boolean success, String message) {
+                    if (!isAdded()) return;
+                    btnFetchWeather.setEnabled(true);
+                    tvWeatherStatus.setText(message);
+                    Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show();
+                    etWeatherCity.setText(host.getPrefs().getWeatherCity());
+                }
+            });
         });
 
         btnSaveAi.setOnClickListener(v -> {
@@ -206,6 +241,7 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         etProfileGoal.setText(prefs.getProfileGoal());
         etProfileDays.setText(prefs.getProfileDaysPerWeek());
         etProfileNotes.setText(prefs.getProfileNotes());
+        etWeatherCity.setText(prefs.getWeatherCity());
 
         etGeminiKey.setText(prefs.getGeminiApiKey());
         etGeminiModel.setText(prefs.getGeminiModel());

@@ -80,6 +80,29 @@ public class StatsCalculator {
         }
     }
 
+    public static class WeatherBucketStat {
+        public final String label;
+        public final String shortLabel;
+        public int runCount;
+        public double avgPaceSecPerKm;
+        public double avgHr;
+        public double avgEfficiency;
+
+        public WeatherBucketStat(String label, String shortLabel) {
+            this.label = label;
+            this.shortLabel = shortLabel;
+        }
+    }
+
+    public static class WeatherAnalysis {
+        public int weatherRunCount;
+        public final List<WeatherBucketStat> tempBands = new ArrayList<>();
+        public WeatherBucketStat calmStat;
+        public WeatherBucketStat windyStat;
+        public WeatherBucketStat dryStat;
+        public WeatherBucketStat wetStat;
+    }
+
     public static class WellnessSummary {
         public double latestVo2max;
         public double avgVo2max;
@@ -291,6 +314,82 @@ public class StatsCalculator {
             }
         }
         return result;
+    }
+
+    public static WeatherAnalysis computeWeatherAnalysis(List<RunActivity> allRuns, boolean useMiles) {
+        WeatherAnalysis wa = new WeatherAnalysis();
+        if (allRuns == null || allRuns.isEmpty()) return wa;
+
+        String[] labels = useMiles
+                ? new String[]{"Cold (<46°F)", "Cool/Ideal (46–59°F)", "Mild (59–70°F)", "Warm (>70°F)"}
+                : new String[]{"Cold (<8°C)", "Cool/Ideal (8–15°C)", "Mild (15–21°C)", "Warm (>21°C)"};
+        String[] shortLabels = useMiles
+                ? new String[]{"<46°F", "46–59°F", "59–70°F", ">70°F"}
+                : new String[]{"<8°C", "8–15°C", "15–21°C", ">21°C"};
+
+        List<RunActivity>[] tempGroups = new ArrayList[4];
+        for (int i = 0; i < 4; i++) tempGroups[i] = new ArrayList<>();
+        List<RunActivity> calmRuns = new ArrayList<>();
+        List<RunActivity> windyRuns = new ArrayList<>();
+        List<RunActivity> dryRuns = new ArrayList<>();
+        List<RunActivity> wetRuns = new ArrayList<>();
+
+        for (RunActivity r : allRuns) {
+            if (!r.hasWeather() || r.distanceMeters < 1500.0 || r.movingTimeSeconds <= 60) continue;
+            wa.weatherRunCount++;
+            double t = r.tempC;
+            if (t < 8.0) tempGroups[0].add(r);
+            else if (t < 15.0) tempGroups[1].add(r);
+            else if (t < 21.0) tempGroups[2].add(r);
+            else tempGroups[3].add(r);
+
+            if (r.windKmh >= 0.0) {
+                if (r.windKmh >= 20.0) windyRuns.add(r);
+                else calmRuns.add(r);
+            }
+            if (r.precipMm >= 0.0) {
+                if (r.precipMm >= 0.3) wetRuns.add(r);
+                else dryRuns.add(r);
+            }
+        }
+
+        for (int i = 0; i < 4; i++) {
+            wa.tempBands.add(summarizeWeatherBucket(labels[i], shortLabels[i], tempGroups[i]));
+        }
+        wa.calmStat = summarizeWeatherBucket(useMiles ? "Calm (<12 mph)" : "Calm (<20 km/h)", "Calm", calmRuns);
+        wa.windyStat = summarizeWeatherBucket(useMiles ? "Windy (12+ mph)" : "Windy (20+ km/h)", "Windy", windyRuns);
+        wa.dryStat = summarizeWeatherBucket("Dry", "Dry", dryRuns);
+        wa.wetStat = summarizeWeatherBucket("Rainy", "Rain", wetRuns);
+        return wa;
+    }
+
+    private static WeatherBucketStat summarizeWeatherBucket(String label, String shortLabel, List<RunActivity> runs) {
+        WeatherBucketStat st = new WeatherBucketStat(label, shortLabel);
+        if (runs == null || runs.isEmpty()) return st;
+        double distMeters = 0.0;
+        long movingSec = 0L;
+        double hrSum = 0.0;
+        long hrSec = 0L;
+        double effSum = 0.0;
+        long effSec = 0L;
+        for (RunActivity r : runs) {
+            st.runCount++;
+            distMeters += r.distanceMeters;
+            movingSec += r.movingTimeSeconds;
+            if (r.averageHeartrate > 40.0) {
+                hrSum += r.averageHeartrate * r.movingTimeSeconds;
+                hrSec += r.movingTimeSeconds;
+            }
+            double eff = r.getAerobicEfficiency();
+            if (eff > 0.0) {
+                effSum += eff * r.movingTimeSeconds;
+                effSec += r.movingTimeSeconds;
+            }
+        }
+        if (distMeters > 100.0) st.avgPaceSecPerKm = movingSec / (distMeters / 1000.0);
+        if (hrSec > 0) st.avgHr = hrSum / hrSec;
+        if (effSec > 0) st.avgEfficiency = effSum / effSec;
+        return st;
     }
 
     public static List<RunActivity> filterByPreviousPeriod(List<RunActivity> allRuns, int periodIndex) {
@@ -930,17 +1029,58 @@ public class StatsCalculator {
                     ys.hrRunCount > 0 ? FormatUtils.formatHr(ys.avgHr) : "N/A"));
         }
 
+        WeatherAnalysis wa = computeWeatherAnalysis(allRuns, useMiles);
+        if (wa.weatherRunCount > 0) {
+            double f = useMiles ? 1.609344 : 1.0;
+            sb.append("\n=== WEATHER IMPACT ON PACE & HEART RATE (").append(wa.weatherRunCount).append(" runs) ===\n");
+            for (WeatherBucketStat b : wa.tempBands) {
+                if (b.runCount > 0) {
+                    sb.append(String.format(Locale.US, "%s: %d runs, avg %s, HR %s, eff %.2f m/beat\n",
+                            b.label, b.runCount,
+                            FormatUtils.formatPace(b.avgPaceSecPerKm * f, useMiles),
+                            b.avgHr > 40 ? FormatUtils.formatHr(b.avgHr) : "N/A",
+                            b.avgEfficiency));
+                }
+            }
+            if (wa.windyStat.runCount > 0 && wa.calmStat.runCount > 0) {
+                sb.append(String.format(Locale.US, "Wind: %s (%s, HR %s) vs %s (%s, HR %s)\n",
+                        wa.windyStat.label,
+                        FormatUtils.formatPace(wa.windyStat.avgPaceSecPerKm * f, useMiles),
+                        FormatUtils.formatHr(wa.windyStat.avgHr),
+                        wa.calmStat.label,
+                        FormatUtils.formatPace(wa.calmStat.avgPaceSecPerKm * f, useMiles),
+                        FormatUtils.formatHr(wa.calmStat.avgHr)));
+            }
+            if (wa.wetStat.runCount > 0 && wa.dryStat.runCount > 0) {
+                sb.append(String.format(Locale.US, "Rain: Wet %d runs (%s, HR %s) vs Dry %d runs (%s, HR %s)\n",
+                        wa.wetStat.runCount,
+                        FormatUtils.formatPace(wa.wetStat.avgPaceSecPerKm * f, useMiles),
+                        FormatUtils.formatHr(wa.wetStat.avgHr),
+                        wa.dryStat.runCount,
+                        FormatUtils.formatPace(wa.dryStat.avgPaceSecPerKm * f, useMiles),
+                        FormatUtils.formatHr(wa.dryStat.avgHr)));
+            }
+        }
+
         sb.append("\n=== MOST RECENT 15 RUNS ===\n");
         int limit = Math.min(15, allRuns.size());
         for (int i = 0; i < limit; i++) {
             RunActivity r = allRuns.get(i);
-            sb.append(String.format(Locale.US, "%s | %s | %s | %s | HR: %s | Eff: %.2f m/beat\n",
+            String weatherPart = "";
+            if (r.hasWeather()) {
+                weatherPart = " | Weather: " + FormatUtils.formatTemp(r.tempC, useMiles);
+                if (r.windKmh >= 0) weatherPart += ", wind " + FormatUtils.formatWind(r.windKmh, useMiles);
+                if (r.humidityPct >= 0) weatherPart += String.format(Locale.US, ", %.0f%% RH", r.humidityPct);
+                if (r.precipMm >= 0.3) weatherPart += String.format(Locale.US, ", %.1fmm rain", r.precipMm);
+            }
+            sb.append(String.format(Locale.US, "%s | %s | %s | %s | HR: %s | Eff: %.2f m/beat%s\n",
                     r.getLocalDate(),
                     r.name,
                     FormatUtils.formatDistance(r.distanceMeters, useMiles),
                     FormatUtils.formatPace(r.getPaceSeconds(useMiles), useMiles),
                     r.averageHeartrate > 40 ? FormatUtils.formatHr(r.averageHeartrate) : "N/A",
-                    r.getAerobicEfficiency()));
+                    r.getAerobicEfficiency(),
+                    weatherPart));
         }
 
         return sb.toString();

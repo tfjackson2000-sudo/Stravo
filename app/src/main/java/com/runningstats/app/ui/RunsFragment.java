@@ -169,7 +169,22 @@ public class RunsFragment extends Fragment implements RefreshableFragment {
             sb.append(String.format(Locale.US, "Aerobic Efficiency: %.2f m/beat\n", run.getAerobicEfficiency()));
         }
         if (run.sufferScore > 0.0) {
-            sb.append(String.format(Locale.US, "Relative Effort: %.0f", run.sufferScore));
+            sb.append(String.format(Locale.US, "Relative Effort: %.0f\n", run.sufferScore));
+        }
+        if (run.hasWeather()) {
+            sb.append("\nWeather: ").append(FormatUtils.formatTemp(run.tempC, useMiles));
+            if (run.feelsLikeC > -90.0) {
+                sb.append(" (Feels ").append(FormatUtils.formatTemp(run.feelsLikeC, useMiles)).append(")");
+            }
+            if (run.windKmh >= 0.0) {
+                sb.append("\nWind: ").append(FormatUtils.formatWind(run.windKmh, useMiles));
+            }
+            if (run.humidityPct >= 0.0) {
+                sb.append(String.format(Locale.US, "\nHumidity: %.0f%%", run.humidityPct));
+            }
+            if (run.precipMm >= 0.0) {
+                sb.append(String.format(Locale.US, "\nRain: %.1f mm", run.precipMm));
+            }
         }
 
         new MaterialAlertDialogBuilder(requireContext())

@@ -2,12 +2,14 @@ package com.runningstats.app.model;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
 
 public class RunActivity {
     public static final double METERS_PER_KM = 1000.0;
     public static final double METERS_PER_MILE = 1609.344;
+    public static final double NO_WEATHER = -999.0;
 
     public final long id;
     public final String name;
@@ -22,6 +24,13 @@ public class RunActivity {
     public final double maxHeartrate;
     public final double averageCadence;
     public final double sufferScore;
+
+    // Weather metrics (NO_WEATHER / -1 when unavailable)
+    public final double tempC;
+    public final double feelsLikeC;
+    public final double windKmh;
+    public final double humidityPct;
+    public final double precipMm;
 
     public RunActivity(
             long id,
@@ -38,6 +47,32 @@ public class RunActivity {
             double averageCadence,
             double sufferScore
     ) {
+        this(id, name, sportType, startEpochSeconds, startDateLocal,
+                distanceMeters, movingTimeSeconds, elapsedTimeSeconds, elevationGainMeters,
+                averageHeartrate, maxHeartrate, averageCadence, sufferScore,
+                NO_WEATHER, NO_WEATHER, -1.0, -1.0, -1.0);
+    }
+
+    public RunActivity(
+            long id,
+            String name,
+            String sportType,
+            long startEpochSeconds,
+            String startDateLocal,
+            double distanceMeters,
+            int movingTimeSeconds,
+            int elapsedTimeSeconds,
+            double elevationGainMeters,
+            double averageHeartrate,
+            double maxHeartrate,
+            double averageCadence,
+            double sufferScore,
+            double tempC,
+            double feelsLikeC,
+            double windKmh,
+            double humidityPct,
+            double precipMm
+    ) {
         this.id = id;
         this.name = name != null ? name : "Run";
         this.sportType = sportType != null ? sportType : "Run";
@@ -51,6 +86,15 @@ public class RunActivity {
         this.maxHeartrate = Math.max(0.0, maxHeartrate);
         this.averageCadence = Math.max(0.0, averageCadence);
         this.sufferScore = Math.max(0.0, sufferScore);
+        this.tempC = tempC;
+        this.feelsLikeC = feelsLikeC;
+        this.windKmh = windKmh;
+        this.humidityPct = humidityPct;
+        this.precipMm = precipMm;
+    }
+
+    public boolean hasWeather() {
+        return tempC > -90.0 && tempC < 70.0;
     }
 
     public LocalDate getLocalDate() {
@@ -65,6 +109,25 @@ public class RunActivity {
                 .toLocalDate();
     }
 
+    public int getStartHourLocal() {
+        if (startDateLocal != null && startDateLocal.length() >= 13) {
+            try {
+                String clean = startDateLocal.endsWith("Z")
+                        ? startDateLocal.substring(0, startDateLocal.length() - 1)
+                        : startDateLocal;
+                return LocalDateTime.parse(clean).getHour();
+            } catch (Exception ignored) {
+                try {
+                    return Integer.parseInt(startDateLocal.substring(11, 13));
+                } catch (Exception ignored2) {
+                }
+            }
+        }
+        return Instant.ofEpochSecond(startEpochSeconds)
+                .atZone(ZoneId.systemDefault())
+                .getHour();
+    }
+
     public int getYear() {
         return getLocalDate().getYear();
     }
@@ -77,9 +140,6 @@ public class RunActivity {
         return distanceMeters / (useMiles ? METERS_PER_MILE : METERS_PER_KM);
     }
 
-    /**
-     * Returns pace in seconds per km (or seconds per mile if useMiles is true).
-     */
     public double getPaceSeconds(boolean useMiles) {
         double dist = getDistance(useMiles);
         if (dist <= 0.01 || movingTimeSeconds <= 0) {
@@ -88,16 +148,10 @@ public class RunActivity {
         return movingTimeSeconds / dist;
     }
 
-    /**
-     * Returns pace in minutes per km (or minutes per mile if useMiles is true).
-     */
     public double getPaceMinutes(boolean useMiles) {
         return getPaceSeconds(useMiles) / 60.0;
     }
 
-    /**
-     * Meters covered per heartbeat (higher indicates stronger aerobic efficiency).
-     */
     public double getAerobicEfficiency() {
         if (averageHeartrate <= 40.0 || movingTimeSeconds <= 60 || distanceMeters <= 100.0) {
             return 0.0;
@@ -106,9 +160,6 @@ public class RunActivity {
         return distanceMeters / totalBeats;
     }
 
-    /**
-     * Strava reports running cadence in single-leg strides/min; convert to steps/min when needed.
-     */
     public double getStepsPerMinute() {
         if (averageCadence <= 0.0) {
             return 0.0;

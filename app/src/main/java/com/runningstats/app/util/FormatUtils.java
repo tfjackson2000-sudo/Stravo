@@ -84,4 +84,21 @@ public class FormatUtils {
         SimpleDateFormat sdf = new SimpleDateFormat("MMM d, HH:mm", Locale.US);
         return sdf.format(new Date(epochMs));
     }
+
+    public static String formatTemp(double tempC, boolean useMiles) {
+        if (tempC <= -90.0 || tempC > 70.0) return "--";
+        if (useMiles) {
+            double f = (tempC * 9.0 / 5.0) + 32.0;
+            return String.format(Locale.US, "%.0f°F", f);
+        }
+        return String.format(Locale.US, "%.0f°C", tempC);
+    }
+
+    public static String formatWind(double windKmh, boolean useMiles) {
+        if (windKmh < 0.0) return "--";
+        if (useMiles) {
+            return String.format(Locale.US, "%.0f mph", windKmh * 0.621371);
+        }
+        return String.format(Locale.US, "%.0f km/h", windKmh);
+    }
 }

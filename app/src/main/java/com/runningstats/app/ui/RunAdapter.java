@@ -64,7 +64,15 @@ public class RunAdapter extends RecyclerView.Adapter<RunAdapter.RunViewHolder> {
         if (run.averageHeartrate > 40.0) {
             meta.append(" • Avg HR: ").append(FormatUtils.formatHr(run.averageHeartrate));
         }
-        if (run.sufferScore > 0.0) {
+        if (run.hasWeather()) {
+            meta.append(" • ").append(FormatUtils.formatTemp(run.tempC, useMiles));
+            if (run.windKmh >= 0.0) {
+                meta.append(" / ").append(FormatUtils.formatWind(run.windKmh, useMiles));
+            }
+            if (run.precipMm >= 0.3) {
+                meta.append(" • Rain");
+            }
+        } else if (run.sufferScore > 0.0) {
             meta.append(String.format(Locale.US, " • Load: %.0f", run.sufferScore));
         }
         holder.tvRunMeta.setText(meta.toString());

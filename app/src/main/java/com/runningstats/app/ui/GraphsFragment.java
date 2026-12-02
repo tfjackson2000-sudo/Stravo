@@ -52,6 +52,7 @@ public class GraphsFragment extends Fragment implements RefreshableFragment {
     private TextView tvPaceHrTitle;
     private TextView tvEfficiencySummary;
     private TextView tvHrZoneBreakdown;
+    private TextView tvWeatherBreakdown;
     private TextView tvWellnessChartNote;
     private TextView tvYearlyTitle;
     private TextView tvCumulativeTitle;
@@ -59,6 +60,7 @@ public class GraphsFragment extends Fragment implements RefreshableFragment {
 
     private LineChart chartPaceHr;
     private LineChart chartEfficiency;
+    private BarChart chartWeatherEff;
     private LineChart chartWellness;
     private BarChart chartYearly;
     private LineChart chartCumulative;
@@ -81,6 +83,7 @@ public class GraphsFragment extends Fragment implements RefreshableFragment {
         tvPaceHrTitle = view.findViewById(R.id.tvPaceHrTitle);
         tvEfficiencySummary = view.findViewById(R.id.tvEfficiencySummary);
         tvHrZoneBreakdown = view.findViewById(R.id.tvHrZoneBreakdown);
+        tvWeatherBreakdown = view.findViewById(R.id.tvWeatherBreakdown);
         tvWellnessChartNote = view.findViewById(R.id.tvWellnessChartNote);
         tvYearlyTitle = view.findViewById(R.id.tvYearlyTitle);
         tvCumulativeTitle = view.findViewById(R.id.tvCumulativeTitle);
@@ -88,6 +91,7 @@ public class GraphsFragment extends Fragment implements RefreshableFragment {
 
         chartPaceHr = view.findViewById(R.id.chartPaceHr);
         chartEfficiency = view.findViewById(R.id.chartEfficiency);
+        chartWeatherEff = view.findViewById(R.id.chartWeatherEff);
         chartWellness = view.findViewById(R.id.chartWellness);
         chartYearly = view.findViewById(R.id.chartYearly);
         chartCumulative = view.findViewById(R.id.chartCumulative);
@@ -148,6 +152,7 @@ public class GraphsFragment extends Fragment implements RefreshableFragment {
         renderPaceHrChart(monthly, useMiles, primaryBlue, indigo, textSecondary);
         renderEfficiencyChart(allRuns, monthly, cyan, textSecondary);
         renderHrZoneBreakdown(allRuns, useMiles);
+        renderWeatherAnalysis(allRuns, useMiles, primaryBlue, textSecondary);
         renderWellnessChart(allWellness, allRuns, primaryBlue, cyan, textSecondary);
         renderYearlyChart(allRuns, useMiles, unit, primaryBlue, textSecondary);
         renderCumulativeChart(allRuns, useMiles, new int[]{slate, indigo, cyan, primaryBlue}, textSecondary);
@@ -351,6 +356,93 @@ public class GraphsFragment extends Fragment implements RefreshableFragment {
             }
         }
         tvHrZoneBreakdown.setText(sb.toString());
+    }
+
+    private void renderWeatherAnalysis(List<RunActivity> allRuns, boolean useMiles, int barColor, int axisColor) {
+        StatsCalculator.WeatherAnalysis wa = StatsCalculator.computeWeatherAnalysis(allRuns, useMiles);
+        if (wa.weatherRunCount == 0) {
+            tvWeatherBreakdown.setText("Set your Home City in You → Settings and tap Fetch Historical Weather to see how temperature, wind & rain impact your pace and heart rate.");
+            chartWeatherEff.clear();
+            chartWeatherEff.setVisibility(View.GONE);
+            return;
+        }
+        chartWeatherEff.setVisibility(View.VISIBLE);
+        double f = useMiles ? 1.609344 : 1.0;
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Based on ").append(wa.weatherRunCount).append(" runs with weather:");
+        List<BarEntry> entries = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        int idx = 0;
+
+        for (StatsCalculator.WeatherBucketStat b : wa.tempBands) {
+            if (b.runCount > 0) {
+                sb.append(String.format(Locale.US, "\n• %s: %s @ %s (%d runs)",
+                        b.label,
+                        FormatUtils.formatPace(b.avgPaceSecPerKm * f, useMiles),
+                        b.avgHr > 40 ? FormatUtils.formatHr(b.avgHr) : "--",
+                        b.runCount));
+                if (b.avgEfficiency > 0.0) {
+                    entries.add(new BarEntry(idx++, (float) b.avgEfficiency));
+                    labels.add(b.shortLabel);
+                }
+            }
+        }
+        if (wa.windyStat.runCount > 0 && wa.calmStat.runCount > 0) {
+            sb.append(String.format(Locale.US, "\n• Wind: %s %s (%s) vs %s %s (%s)",
+                    wa.windyStat.shortLabel,
+                    FormatUtils.formatPace(wa.windyStat.avgPaceSecPerKm * f, useMiles),
+                    FormatUtils.formatHr(wa.windyStat.avgHr),
+                    wa.calmStat.shortLabel,
+                    FormatUtils.formatPace(wa.calmStat.avgPaceSecPerKm * f, useMiles),
+                    FormatUtils.formatHr(wa.calmStat.avgHr)));
+        }
+        if (wa.wetStat.runCount > 0 && wa.dryStat.runCount > 0) {
+            sb.append(String.format(Locale.US, "\n• Rain: Wet %s (%d) vs Dry %s (%d)",
+                    FormatUtils.formatPace(wa.wetStat.avgPaceSecPerKm * f, useMiles),
+                    wa.wetStat.runCount,
+                    FormatUtils.formatPace(wa.dryStat.avgPaceSecPerKm * f, useMiles),
+                    wa.dryStat.runCount));
+        }
+        tvWeatherBreakdown.setText(sb.toString());
+
+        if (entries.isEmpty()) {
+            chartWeatherEff.clear();
+            chartWeatherEff.setVisibility(View.GONE);
+            return;
+        }
+
+        BarDataSet ds = new BarDataSet(entries, "Aerobic Efficiency (m/beat)");
+        ds.setColor(barColor);
+        ds.setValueTextColor(axisColor);
+        ds.setValueTextSize(10f);
+        ds.setValueFormatter(new ValueFormatter() {
+            @Override
+            public String getFormattedValue(float value) {
+                return String.format(Locale.US, "%.2f", value);
+            }
+        });
+        BarData bd = new BarData(ds);
+        bd.setBarWidth(0.55f);
+
+        chartWeatherEff.setData(bd);
+        chartWeatherEff.getDescription().setEnabled(false);
+        chartWeatherEff.getLegend().setEnabled(false);
+        chartWeatherEff.setFitBars(true);
+        chartWeatherEff.getAxisRight().setEnabled(false);
+
+        XAxis xAxis = chartWeatherEff.getXAxis();
+        xAxis.setPosition(XAxis.XAxisPosition.BOTTOM);
+        xAxis.setGranularity(1f);
+        xAxis.setDrawGridLines(false);
+        xAxis.setTextColor(axisColor);
+        xAxis.setValueFormatter(new IndexAxisValueFormatter(labels));
+
+        YAxis left = chartWeatherEff.getAxisLeft();
+        left.setTextColor(axisColor);
+
+        chartWeatherEff.animateY(450);
+        chartWeatherEff.invalidate();
     }
 
     private void renderWellnessChart(List<WellnessEntry> allWellness, List<RunActivity> allRuns, int vo2Color, int rhrColor, int axisColor) {

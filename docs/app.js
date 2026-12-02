@@ -24,7 +24,10 @@
       profileMaxHr: 0,
       profileGoal: "",
       profileDays: "",
-      profileNotes: ""
+      profileNotes: "",
+      weatherCity: "",
+      weatherLat: null,
+      weatherLon: null
     },
     period: "year",
     chartMonths: 12,
@@ -133,6 +136,22 @@
   function fmtTimestamp(ms) {
     if (!ms) return "Never";
     return new Date(ms).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+
+  function hasWeather(r) {
+    return r && typeof r.tempC === "number" && r.tempC > -90 && r.tempC < 70;
+  }
+
+  function fmtTemp(tempC) {
+    if (typeof tempC !== "number" || tempC <= -90 || tempC > 70) return "--";
+    if (state.prefs.useMiles) return `${Math.round((tempC * 9) / 5 + 32)}°F`;
+    return `${Math.round(tempC)}°C`;
+  }
+
+  function fmtWind(windKmh) {
+    if (typeof windKmh !== "number" || windKmh < 0) return "--";
+    if (state.prefs.useMiles) return `${Math.round(windKmh * 0.621371)} mph`;
+    return `${Math.round(windKmh)} km/h`;
   }
 
   function runEfficiency(r) {
@@ -297,6 +316,121 @@
         olderN: b.oN,
         olderPaceKm: b.oDist > 100 ? b.oSec / (b.oDist / 1000) : 0
       }));
+  }
+
+  function summarizeWeatherGroup(label, shortLabel, list) {
+    const st = { label, shortLabel, count: list.length, avgPaceKm: 0, avgHr: 0, avgEff: 0 };
+    if (!list.length) return st;
+    let dist = 0, sec = 0, hrSum = 0, hrSec = 0, effSum = 0, effSec = 0;
+    for (const r of list) {
+      dist += r.distance;
+      sec += r.movingTime;
+      if (r.avgHr > 40) { hrSum += r.avgHr * r.movingTime; hrSec += r.movingTime; }
+      const e = runEfficiency(r);
+      if (e > 0) { effSum += e * r.movingTime; effSec += r.movingTime; }
+    }
+    if (dist > 100) st.avgPaceKm = sec / (dist / 1000);
+    if (hrSec > 0) st.avgHr = hrSum / hrSec;
+    if (effSec > 0) st.avgEff = effSum / effSec;
+    return st;
+  }
+
+  function computeWeatherAnalysis(runs) {
+    const mi = state.prefs.useMiles;
+    const labels = mi ? ["Cold (<46°F)", "Cool/Ideal (46–59°F)", "Mild (59–70°F)", "Warm (>70°F)"]
+      : ["Cold (<8°C)", "Cool/Ideal (8–15°C)", "Mild (15–21°C)", "Warm (>21°C)"];
+    const shorts = mi ? ["<46°F", "46–59°F", "59–70°F", ">70°F"] : ["<8°C", "8–15°C", "15–21°C", ">21°C"];
+    const tGroups = [[], [], [], []];
+    const calm = [], windy = [], dry = [], wet = [];
+    let count = 0;
+    for (const r of runs) {
+      if (!hasWeather(r) || r.distance < 1500 || r.movingTime <= 60) continue;
+      count++;
+      if (r.tempC < 8) tGroups[0].push(r);
+      else if (r.tempC < 15) tGroups[1].push(r);
+      else if (r.tempC < 21) tGroups[2].push(r);
+      else tGroups[3].push(r);
+      if (typeof r.windKmh === "number" && r.windKmh >= 0) (r.windKmh >= 20 ? windy : calm).push(r);
+      if (typeof r.precipMm === "number" && r.precipMm >= 0) (r.precipMm >= 0.3 ? wet : dry).push(r);
+    }
+    return {
+      count,
+      tempBands: tGroups.map((g, i) => summarizeWeatherGroup(labels[i], shorts[i], g)),
+      calm: summarizeWeatherGroup(mi ? "Calm (<12 mph)" : "Calm (<20 km/h)", "Calm", calm),
+      windy: summarizeWeatherGroup(mi ? "Windy (12+ mph)" : "Windy (20+ km/h)", "Windy", windy),
+      dry: summarizeWeatherGroup("Dry", "Dry", dry),
+      wet: summarizeWeatherGroup("Rainy", "Rain", wet)
+    };
+  }
+
+  async function geocodeCity(cityQuery) {
+    const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityQuery.trim())}&count=1&language=en&format=json`;
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`Geocoding HTTP ${resp.status}`);
+    const data = await resp.json();
+    const hit = data?.results?.[0];
+    if (!hit) throw new Error(`Location not found: ${cityQuery}`);
+    const label = hit.country ? `${hit.name}, ${hit.country}` : hit.name;
+    state.prefs.weatherCity = label;
+    state.prefs.weatherLat = hit.latitude;
+    state.prefs.weatherLon = hit.longitude;
+    savePrefs();
+    return label;
+  }
+
+  async function enrichWeatherForRuns(cityOverride, onProgress) {
+    if (cityOverride && cityOverride.trim()) {
+      onProgress?.(`Locating ${cityOverride.trim()}...`);
+      await geocodeCity(cityOverride.trim());
+    } else if (state.prefs.weatherLat == null || state.prefs.weatherLon == null) {
+      if (!state.prefs.weatherCity) return 0;
+      onProgress?.(`Locating ${state.prefs.weatherCity}...`);
+      await geocodeCity(state.prefs.weatherCity);
+    }
+
+    const lat = state.prefs.weatherLat;
+    const lon = state.prefs.weatherLon;
+    const maxDate = daysAgoYmd(1);
+    const byYear = new Map();
+    for (const r of state.runs) {
+      if (hasWeather(r) || r.date > maxDate) continue;
+      const y = r.date.slice(0, 4);
+      if (!byYear.has(y)) byYear.set(y, []);
+      byYear.get(y).push(r);
+    }
+    if (!byYear.size) return 0;
+
+    let updated = 0;
+    for (const y of Array.from(byYear.keys()).sort()) {
+      const list = byYear.get(y);
+      const dates = list.map((r) => r.date).sort();
+      onProgress?.(`Fetching ${y} weather (${updated} runs matched)...`);
+      const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&start_date=${dates[0]}&end_date=${dates[dates.length - 1]}&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,precipitation&wind_speed_unit=kmh&timezone=auto`;
+      const resp = await fetch(url);
+      if (!resp.ok) continue;
+      const json = await resp.json();
+      const h = json?.hourly;
+      if (!h?.time || !h?.temperature_2m) continue;
+
+      const idxMap = new Map();
+      for (let i = 0; i < h.time.length; i++) idxMap.set(h.time[i].slice(0, 13), i);
+
+      for (const r of list) {
+        const hr = typeof r.startHour === "number" ? r.startHour : 7;
+        const idx = idxMap.get(`${r.date}T${String(hr).padStart(2, "0")}`);
+        if (idx === undefined) continue;
+        const temp = h.temperature_2m[idx];
+        if (temp == null || isNaN(temp)) continue;
+        r.tempC = Number(temp);
+        r.feelsLikeC = h.apparent_temperature?.[idx] != null ? Number(h.apparent_temperature[idx]) : r.tempC;
+        r.humidityPct = h.relative_humidity_2m?.[idx] != null ? Number(h.relative_humidity_2m[idx]) : -1;
+        r.windKmh = h.wind_speed_10m?.[idx] != null ? Number(h.wind_speed_10m[idx]) : -1;
+        r.precipMm = h.precipitation?.[idx] != null ? Number(h.precipitation[idx]) : -1;
+        updated++;
+      }
+    }
+    if (updated > 0) saveData();
+    return updated;
   }
 
   function inferBaselineRhr(entries) {
@@ -495,6 +629,9 @@
       const profile = await intervalsGet("", key);
       const name = (profile.name || `${profile.firstname || ""} ${profile.lastname || ""}`).trim();
       if (name) state.prefs.athleteName = name;
+      if (!state.prefs.weatherCity && profile.city) {
+        state.prefs.weatherCity = profile.country ? `${profile.city}, ${profile.country}` : profile.city;
+      }
 
       const today = todayYmd();
       const endYear = new Date().getFullYear();
@@ -514,7 +651,15 @@
         const acts = await intervalsGet(`/activities?oldest=${oldest}&newest=${today}`, key);
         for (const item of acts) {
           const parsed = parseIntervalsActivity(item);
-          if (parsed) { runMap.set(String(parsed.id), parsed); runsAdded++; }
+          if (parsed) {
+            const prev = runMap.get(String(parsed.id));
+            if (prev && hasWeather(prev) && !hasWeather(parsed)) {
+              parsed.tempC = prev.tempC; parsed.feelsLikeC = prev.feelsLikeC;
+              parsed.windKmh = prev.windKmh; parsed.humidityPct = prev.humidityPct; parsed.precipMm = prev.precipMm;
+            }
+            runMap.set(String(parsed.id), parsed);
+            runsAdded++;
+          }
         }
         onProgress?.("Syncing Garmin wellness...");
         try {
@@ -557,7 +702,14 @@
       savePrefs();
       saveData();
 
-      const msg = `Synced ${runsAdded} runs${wellAdded > 0 ? ` & ${wellAdded} health days` : ""} from Intervals.icu!`;
+      let weatherMatched = 0;
+      if (state.prefs.weatherCity || state.prefs.weatherLat != null) {
+        try {
+          weatherMatched = await enrichWeatherForRuns(null, onProgress);
+        } catch (ignored) {}
+      }
+
+      const msg = `Synced ${runsAdded} runs${wellAdded > 0 ? `, ${wellAdded} health days` : ""}${weatherMatched > 0 ? `, ${weatherMatched} weather matched` : ""}!`;
       onProgress?.(msg);
       toast(msg);
       renderAll();
@@ -581,15 +733,24 @@
     const dateLocal = item.start_date_local || item.start_date || "";
     const date = dateLocal.slice(0, 10);
     if (date.length !== 10) return null;
+    const parsedHour = dateLocal.length >= 13 ? parseInt(dateLocal.slice(11, 13), 10) : 7;
+    const startHour = isFinite(parsedHour) && parsedHour >= 0 && parsedHour <= 23 ? parsedHour : 7;
     const epoch = item.start_date
       ? Math.floor(new Date(item.start_date).getTime() / 1000)
       : Math.floor(new Date(date + "T07:00:00").getTime() / 1000);
+
+    const rawTemp = item.average_weather_temp ?? item.average_temp;
+    const tempC = rawTemp != null && isFinite(Number(rawTemp)) && Number(rawTemp) > -60 && Number(rawTemp) < 65 ? Number(rawTemp) : -999;
+    const rawFeels = item.average_feels_like ?? item.feels_like;
+    const feelsLikeC = rawFeels != null && isFinite(Number(rawFeels)) ? Number(rawFeels) : tempC;
+    const windKmh = item.average_wind_speed != null && isFinite(Number(item.average_wind_speed)) ? Number(item.average_wind_speed) * 3.6 : -1;
 
     return {
       id: String(item.id || `${date}_${Math.round(distance)}`),
       name: (item.name || type).trim(),
       sportType: type,
       date,
+      startHour,
       startEpoch: epoch,
       distance,
       movingTime,
@@ -599,6 +760,11 @@
       maxHr: Number(item.max_heartrate) || 0,
       avgCadence: Number(item.average_cadence) || 0,
       load: Number(item.icu_training_load) || 0,
+      tempC,
+      feelsLikeC,
+      windKmh,
+      humidityPct: -1,
+      precipMm: -1,
       isSample: false
     };
   }
@@ -928,9 +1094,31 @@
       lines.push(`${y}: ${ys.count} runs, ${fmtDistance(ys.dist)}, avg pace ${fmtPace(ys.avgPaceSec)}, avg HR ${fmtHr(ys.avgHr)}`);
     }
 
+    const wa = computeWeatherAnalysis(state.runs);
+    if (wa.count > 0) {
+      const f = state.prefs.useMiles ? 1.609344 : 1;
+      lines.push(`\n=== WEATHER IMPACT ON PACE & HEART RATE (${wa.count} runs) ===`);
+      for (const b of wa.tempBands) {
+        if (b.count > 0) lines.push(`${b.label}: ${b.count} runs, avg ${fmtPace(b.avgPaceKm * f)}, HR ${fmtHr(b.avgHr)}, eff ${b.avgEff.toFixed(2)} m/beat`);
+      }
+      if (wa.windy.count > 0 && wa.calm.count > 0) {
+        lines.push(`Wind: ${wa.windy.label} (${fmtPace(wa.windy.avgPaceKm * f)}, HR ${fmtHr(wa.windy.avgHr)}) vs ${wa.calm.label} (${fmtPace(wa.calm.avgPaceKm * f)}, HR ${fmtHr(wa.calm.avgHr)})`);
+      }
+      if (wa.wet.count > 0 && wa.dry.count > 0) {
+        lines.push(`Rain: Wet ${wa.wet.count} runs (${fmtPace(wa.wet.avgPaceKm * f)}, HR ${fmtHr(wa.wet.avgHr)}) vs Dry ${wa.dry.count} runs (${fmtPace(wa.dry.avgPaceKm * f)}, HR ${fmtHr(wa.dry.avgHr)})`);
+      }
+    }
+
     lines.push("\n=== RECENT 15 RUNS ===");
     for (const r of state.runs.slice(0, 15)) {
-      lines.push(`${r.date} | ${r.name} | ${fmtDistance(r.distance)} | ${fmtPace(runPaceSec(r))} | HR: ${fmtHr(r.avgHr)} | Eff: ${runEfficiency(r).toFixed(2)} m/beat`);
+      let wx = "";
+      if (hasWeather(r)) {
+        wx = ` | Weather: ${fmtTemp(r.tempC)}`;
+        if (r.windKmh >= 0) wx += `, wind ${fmtWind(r.windKmh)}`;
+        if (r.humidityPct >= 0) wx += `, ${Math.round(r.humidityPct)}% RH`;
+        if (r.precipMm >= 0.3) wx += `, ${r.precipMm.toFixed(1)}mm rain`;
+      }
+      lines.push(`${r.date} | ${r.name} | ${fmtDistance(r.distance)} | ${fmtPace(runPaceSec(r))} | HR: ${fmtHr(r.avgHr)} | Eff: ${runEfficiency(r).toFixed(2)} m/beat${wx}`);
     }
     return lines.join("\n");
   }
@@ -1371,6 +1559,51 @@
       }).join("");
     }
 
+    // 3B. Weather Impact on Pace & HR
+    const wa = computeWeatherAnalysis(state.runs);
+    const wxEl = $("weatherBreakdown");
+    if (wa.count === 0) {
+      $("weatherChartNote").textContent = "Enter your Home City in You → Settings and click Fetch Historical Weather to analyze temperature, wind & rain.";
+      wxEl.innerHTML = `<p class="muted">No weather matched yet.</p>`;
+      if (state.charts.weatherEff) { state.charts.weatherEff.destroy(); delete state.charts.weatherEff; }
+    } else {
+      $("weatherChartNote").textContent = `Based on ${wa.count} runs matched with hourly weather (Aerobic Efficiency chart on right).`;
+      const f = state.prefs.useMiles ? 1.609344 : 1;
+      const rows = [];
+      const barLabels = [];
+      const barVals = [];
+      for (const b of wa.tempBands) {
+        if (b.count > 0) {
+          rows.push(`<div class="zone-row"><div><div class="zone-name">${b.label}</div><div class="zone-paces">${fmtPace(b.avgPaceKm * f)} &bull; HR ${fmtHr(b.avgHr)}</div></div><span class="badge badge-neutral">${b.count} runs</span></div>`);
+          if (b.avgEff > 0) { barLabels.push(b.shortLabel); barVals.push(+b.avgEff.toFixed(2)); }
+        }
+      }
+      if (wa.windy.count > 0 && wa.calm.count > 0) {
+        rows.push(`<div class="zone-row"><div><div class="zone-name">Wind Comparison</div><div class="zone-paces">${wa.windy.shortLabel}: ${fmtPace(wa.windy.avgPaceKm * f)} (${fmtHr(wa.windy.avgHr)}) vs ${wa.calm.shortLabel}: ${fmtPace(wa.calm.avgPaceKm * f)} (${fmtHr(wa.calm.avgHr)})</div></div></div>`);
+      }
+      if (wa.wet.count > 0 && wa.dry.count > 0) {
+        rows.push(`<div class="zone-row"><div><div class="zone-name">Rain Comparison</div><div class="zone-paces">Wet (${wa.wet.count}): ${fmtPace(wa.wet.avgPaceKm * f)} vs Dry (${wa.dry.count}): ${fmtPace(wa.dry.avgPaceKm * f)}</div></div></div>`);
+      }
+      wxEl.innerHTML = rows.join("");
+
+      mountChart("weatherEff", "chartWeatherEff", {
+        type: "bar",
+        data: {
+          labels: barLabels,
+          datasets: [{ label: "Aerobic Efficiency (m/beat)", data: barVals, backgroundColor: blue, borderRadius: 6 }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: textSec }, grid: { display: false } },
+            y: { ticks: { color: textSec, callback: (v) => Number(v).toFixed(2) }, grid: { color: gridCol } }
+          }
+        }
+      });
+    }
+
     // 4. Wellness Chart
     const mWellObj = computeMonthlyWellness(state.wellness, state.runs, state.chartMonths);
     const mWell = mWellObj.points;
@@ -1544,7 +1777,14 @@
     listEl.innerHTML = filtered.slice(0, 200).map((r) => {
       const meta = [`Elev Gain: +${fmtElevation(r.elevation)}`];
       if (r.avgHr > 40) meta.push(`Avg HR: ${fmtHr(r.avgHr)}`);
-      if (r.load > 0) meta.push(`Load: ${Math.round(r.load)}`);
+      if (hasWeather(r)) {
+        let wxTag = fmtTemp(r.tempC);
+        if (r.windKmh >= 0) wxTag += ` / ${fmtWind(r.windKmh)}`;
+        if (r.precipMm >= 0.3) wxTag += " • Rain";
+        meta.push(wxTag);
+      } else if (r.load > 0) {
+        meta.push(`Load: ${Math.round(r.load)}`);
+      }
       return `
         <article class="run-card" data-run-id="${escapeHtml(r.id)}">
           <div class="run-header">
@@ -1599,6 +1839,12 @@
       ["Aerobic Efficiency", eff > 0 ? `${eff.toFixed(2)} m/beat` : "--"],
       ["Training Load", run.load > 0 ? `${Math.round(run.load)}` : "--"]
     ];
+    if (hasWeather(run)) {
+      items.push(["Temperature", `${fmtTemp(run.tempC)}${run.feelsLikeC > -90 ? ` (Feels ${fmtTemp(run.feelsLikeC)})` : ""}`]);
+      if (run.windKmh >= 0) items.push(["Wind", fmtWind(run.windKmh)]);
+      if (run.humidityPct >= 0) items.push(["Humidity", `${Math.round(run.humidityPct)}%`]);
+      if (run.precipMm >= 0) items.push(["Rain", `${run.precipMm.toFixed(1)} mm`]);
+    }
     $("modalBody").innerHTML = items.map(([k, v]) => `<div class="modal-kv"><span>${k}</span><strong>${escapeHtml(String(v))}</strong></div>`).join("");
     $("runModal").classList.remove("hidden");
   }
@@ -1625,6 +1871,7 @@
     $("inputProfileGoal").value = state.prefs.profileGoal || "";
     $("inputProfileDays").value = state.prefs.profileDays || "";
     $("inputProfileNotes").value = state.prefs.profileNotes || "";
+    $("inputWeatherCity").value = state.prefs.weatherCity || "";
     $("inputGeminiKey").value = state.prefs.geminiKey;
     $("inputGeminiModel").value = state.prefs.geminiModel || DEFAULT_GEMINI_MODEL;
 
@@ -1707,9 +1954,41 @@
       state.prefs.profileGoal = $("inputProfileGoal").value.trim();
       state.prefs.profileDays = $("inputProfileDays").value.trim();
       state.prefs.profileNotes = $("inputProfileNotes").value.trim();
+      const newCity = $("inputWeatherCity").value.trim();
+      if (newCity !== state.prefs.weatherCity) {
+        state.prefs.weatherCity = newCity;
+        state.prefs.weatherLat = null;
+        state.prefs.weatherLon = null;
+      }
       savePrefs();
       renderAll();
       toast("Athlete profile saved!");
+    });
+
+    $("btnFetchWeather").addEventListener("click", async () => {
+      const city = $("inputWeatherCity").value.trim();
+      if (!city && state.prefs.weatherLat == null) {
+        toast("Enter your Home City (e.g. Swansea, UK) first.");
+        return;
+      }
+      const st = $("weatherSyncStatus");
+      st.classList.remove("hidden");
+      st.textContent = "Fetching historical weather...";
+      $("btnFetchWeather").disabled = true;
+      try {
+        const count = await enrichWeatherForRuns(city, (msg) => { st.textContent = msg; });
+        const msg = count > 0
+          ? `Matched weather for ${count} runs (${state.prefs.weatherCity})!`
+          : `Weather is already up to date (${state.prefs.weatherCity}).`;
+        st.textContent = msg;
+        toast(msg);
+        renderAll();
+      } catch (err) {
+        st.textContent = `Weather fetch failed: ${err.message}`;
+        toast(st.textContent);
+      } finally {
+        $("btnFetchWeather").disabled = false;
+      }
     });
 
     $("periodChips").querySelectorAll(".chip").forEach((btn) => {

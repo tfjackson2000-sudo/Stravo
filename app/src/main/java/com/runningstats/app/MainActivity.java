@@ -15,6 +15,7 @@ import com.runningstats.app.data.GarminCsvImporter;
 import com.runningstats.app.data.IntervalsClient;
 import com.runningstats.app.data.PrefsManager;
 import com.runningstats.app.data.RunDatabaseHelper;
+import com.runningstats.app.data.WeatherClient;
 import com.runningstats.app.ui.CoachFragment;
 import com.runningstats.app.ui.DashboardFragment;
 import com.runningstats.app.ui.GraphsFragment;
@@ -191,8 +192,23 @@ public class MainActivity extends AppCompatActivity {
                     );
                 } catch (Exception ignored) {
                 }
+                int weatherEnriched = 0;
+                try {
+                    if (prefs.hasWeatherCoords() || !prefs.getWeatherCity().isEmpty()) {
+                        weatherEnriched = WeatherClient.enrichMissingWeather(prefs, db, msg ->
+                                mainHandler.post(() -> {
+                                    if (callback != null) {
+                                        callback.onProgress(msg);
+                                    }
+                                })
+                        );
+                    }
+                } catch (Exception ignored) {
+                }
                 String doneMsg = "Synced " + synced + " run" + (synced == 1 ? "" : "s")
-                        + (wellnessSynced > 0 ? " & " + wellnessSynced + " health days." : " from Intervals.icu.");
+                        + (wellnessSynced > 0 ? ", " + wellnessSynced + " health days" : "")
+                        + (weatherEnriched > 0 ? ", " + weatherEnriched + " weather matched" : "")
+                        + ".";
                 mainHandler.post(() -> {
                     isSyncing = false;
                     notifyDataChanged();
@@ -211,6 +227,45 @@ public class MainActivity extends AppCompatActivity {
                     } else {
                         Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show();
                     }
+                });
+            }
+        });
+    }
+
+    public void fetchWeatherForRuns(String cityInput, SyncCallback callback) {
+        if (isSyncing) {
+            if (callback != null) callback.onComplete(false, "Another sync is already running...");
+            return;
+        }
+        isSyncing = true;
+        executor.execute(() -> {
+            try {
+                if (cityInput != null && !cityInput.trim().isEmpty()) {
+                    if (callback != null) {
+                        mainHandler.post(() -> callback.onProgress("Finding " + cityInput.trim() + "..."));
+                    }
+                    WeatherClient.geocodeAndSaveCity(prefs, cityInput.trim());
+                }
+                int count = WeatherClient.enrichMissingWeather(prefs, db, msg ->
+                        mainHandler.post(() -> {
+                            if (callback != null) callback.onProgress(msg);
+                        })
+                );
+                String doneMsg = count > 0
+                        ? "Matched weather for " + count + " runs (" + prefs.getWeatherCity() + ")!"
+                        : "Weather is already up to date for all runs (" + prefs.getWeatherCity() + ").";
+                mainHandler.post(() -> {
+                    isSyncing = false;
+                    notifyDataChanged();
+                    if (callback != null) callback.onComplete(true, doneMsg);
+                    else Toast.makeText(MainActivity.this, doneMsg, Toast.LENGTH_LONG).show();
+                });
+            } catch (Exception e) {
+                String err = "Weather fetch failed: " + e.getMessage();
+                mainHandler.post(() -> {
+                    isSyncing = false;
+                    if (callback != null) callback.onComplete(false, err);
+                    else Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show();
                 });
             }
         });

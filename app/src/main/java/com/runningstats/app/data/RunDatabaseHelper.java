@@ -17,7 +17,7 @@ import java.util.Random;
 
 public class RunDatabaseHelper extends SQLiteOpenHelper {
     private static final String DB_NAME = "runstats.db";
-    private static final int DB_VERSION = 2;
+    private static final int DB_VERSION = 3;
 
     private static final String TABLE_RUNS = "runs";
     private static final String TABLE_WELLNESS = "wellness";
@@ -42,7 +42,12 @@ public class RunDatabaseHelper extends SQLiteOpenHelper {
                         "avg_hr REAL NOT NULL, " +
                         "max_hr REAL NOT NULL, " +
                         "avg_cadence REAL NOT NULL, " +
-                        "suffer_score REAL NOT NULL" +
+                        "suffer_score REAL NOT NULL, " +
+                        "temp_c REAL NOT NULL DEFAULT -999, " +
+                        "feels_like_c REAL NOT NULL DEFAULT -999, " +
+                        "wind_kmh REAL NOT NULL DEFAULT -1, " +
+                        "humidity_pct REAL NOT NULL DEFAULT -1, " +
+                        "precip_mm REAL NOT NULL DEFAULT -1" +
                         ")"
         );
         db.execSQL("CREATE INDEX idx_runs_start_epoch ON " + TABLE_RUNS + " (start_epoch DESC)");
@@ -66,9 +71,23 @@ public class RunDatabaseHelper extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        // Non-destructive upgrade so users keep all previously synced runs on app updates
+        // Non-destructive upgrades so users keep all previously synced runs on app updates
         if (oldVersion < 2) {
             createWellnessTable(db);
+        }
+        if (oldVersion < 3) {
+            safeAddColumn(db, TABLE_RUNS, "temp_c REAL NOT NULL DEFAULT -999");
+            safeAddColumn(db, TABLE_RUNS, "feels_like_c REAL NOT NULL DEFAULT -999");
+            safeAddColumn(db, TABLE_RUNS, "wind_kmh REAL NOT NULL DEFAULT -1");
+            safeAddColumn(db, TABLE_RUNS, "humidity_pct REAL NOT NULL DEFAULT -1");
+            safeAddColumn(db, TABLE_RUNS, "precip_mm REAL NOT NULL DEFAULT -1");
+        }
+    }
+
+    private void safeAddColumn(SQLiteDatabase db, String table, String colDef) {
+        try {
+            db.execSQL("ALTER TABLE " + table + " ADD COLUMN " + colDef);
+        } catch (Exception ignored) {
         }
     }
 
@@ -95,6 +114,35 @@ public class RunDatabaseHelper extends SQLiteOpenHelper {
                 cv.put("max_hr", run.maxHeartrate);
                 cv.put("avg_cadence", run.averageCadence);
                 cv.put("suffer_score", run.sufferScore);
+                // Preserve existing weather on re-sync if incoming run lacks weather
+                if (run.hasWeather()) {
+                    cv.put("temp_c", run.tempC);
+                    cv.put("feels_like_c", run.feelsLikeC);
+                    cv.put("wind_kmh", run.windKmh);
+                    cv.put("humidity_pct", run.humidityPct);
+                    cv.put("precip_mm", run.precipMm);
+                } else {
+                    Cursor existing = db.query(TABLE_RUNS,
+                            new String[]{"temp_c", "feels_like_c", "wind_kmh", "humidity_pct", "precip_mm"},
+                            "id = ?", new String[]{String.valueOf(run.id)}, null, null, null);
+                    try {
+                        if (existing.moveToFirst() && existing.getDouble(0) > -90.0) {
+                            cv.put("temp_c", existing.getDouble(0));
+                            cv.put("feels_like_c", existing.getDouble(1));
+                            cv.put("wind_kmh", existing.getDouble(2));
+                            cv.put("humidity_pct", existing.getDouble(3));
+                            cv.put("precip_mm", existing.getDouble(4));
+                        } else {
+                            cv.put("temp_c", RunActivity.NO_WEATHER);
+                            cv.put("feels_like_c", RunActivity.NO_WEATHER);
+                            cv.put("wind_kmh", -1.0);
+                            cv.put("humidity_pct", -1.0);
+                            cv.put("precip_mm", -1.0);
+                        }
+                    } finally {
+                        existing.close();
+                    }
+                }
                 db.insertWithOnConflict(TABLE_RUNS, null, cv, SQLiteDatabase.CONFLICT_REPLACE);
                 count++;
             }
@@ -131,6 +179,11 @@ public class RunDatabaseHelper extends SQLiteOpenHelper {
             int idxMaxHr = cursor.getColumnIndexOrThrow("max_hr");
             int idxCadence = cursor.getColumnIndexOrThrow("avg_cadence");
             int idxSuffer = cursor.getColumnIndexOrThrow("suffer_score");
+            int idxTemp = cursor.getColumnIndexOrThrow("temp_c");
+            int idxFeels = cursor.getColumnIndexOrThrow("feels_like_c");
+            int idxWind = cursor.getColumnIndexOrThrow("wind_kmh");
+            int idxHumidity = cursor.getColumnIndexOrThrow("humidity_pct");
+            int idxPrecip = cursor.getColumnIndexOrThrow("precip_mm");
 
             while (cursor.moveToNext()) {
                 results.add(new RunActivity(
@@ -146,7 +199,12 @@ public class RunDatabaseHelper extends SQLiteOpenHelper {
                         cursor.getDouble(idxAvgHr),
                         cursor.getDouble(idxMaxHr),
                         cursor.getDouble(idxCadence),
-                        cursor.getDouble(idxSuffer)
+                        cursor.getDouble(idxSuffer),
+                        cursor.getDouble(idxTemp),
+                        cursor.getDouble(idxFeels),
+                        cursor.getDouble(idxWind),
+                        cursor.getDouble(idxHumidity),
+                        cursor.getDouble(idxPrecip)
                 ));
             }
         } finally {
@@ -166,6 +224,17 @@ public class RunDatabaseHelper extends SQLiteOpenHelper {
         } finally {
             cursor.close();
         }
+    }
+
+    public void updateRunWeather(long runId, double tempC, double feelsLikeC, double windKmh, double humidityPct, double precipMm) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("temp_c", tempC);
+        cv.put("feels_like_c", feelsLikeC);
+        cv.put("wind_kmh", windKmh);
+        cv.put("humidity_pct", humidityPct);
+        cv.put("precip_mm", precipMm);
+        db.update(TABLE_RUNS, cv, "id = ?", new String[]{String.valueOf(runId)});
     }
 
     public int getRunCount() {

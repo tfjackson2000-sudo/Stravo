@@ -51,6 +51,15 @@ public class IntervalsClient {
             name = "Garmin Runner";
         }
         prefs.setAthleteName(name);
+
+        // Auto-seed weather city from Intervals.icu profile if user hasn't configured one
+        if (prefs.getWeatherCity().isEmpty()) {
+            String city = json.optString("city", "").trim();
+            String country = json.optString("country", "").trim();
+            if (!city.isEmpty()) {
+                prefs.setWeatherCity(country.isEmpty() ? city : (city + ", " + country));
+            }
+        }
         return name;
     }
 
@@ -225,10 +234,18 @@ public class IntervalsClient {
                 activityVo2.put(startDateLocal.substring(0, 10), actVo2);
             }
 
+            // Capture any weather fields Intervals.icu already provides
+            double tempC = optSignedTemp(item, "average_weather_temp", "average_temp");
+            double feelsC = optSignedTemp(item, "average_feels_like", "feels_like");
+            if (feelsC <= -90.0 && tempC > -90.0) feelsC = tempC;
+            double windMs = optDoubleSafe(item, "average_wind_speed", -1.0);
+            double windKmh = windMs >= 0.0 ? windMs * 3.6 : -1.0;
+
             runs.add(new RunActivity(
                     id, name, type, startEpoch, startDateLocal,
                     distance, movingTime, elapsedTime, elevation,
-                    avgHr, maxHr, avgCadence, trainingLoad
+                    avgHr, maxHr, avgCadence, trainingLoad,
+                    tempC, feelsC, windKmh, -1.0, -1.0
             ));
         }
         if (!activityVo2.isEmpty() && db != null) {
@@ -272,6 +289,18 @@ public class IntervalsClient {
             if (val > 0.0) return val;
         }
         return 0.0;
+    }
+
+    private static double optSignedTemp(JSONObject obj, String... keys) {
+        for (String key : keys) {
+            if (obj.has(key) && !obj.isNull(key)) {
+                double val = obj.optDouble(key, RunActivity.NO_WEATHER);
+                if (!Double.isNaN(val) && !Double.isInfinite(val) && val > -60.0 && val < 65.0) {
+                    return val;
+                }
+            }
+        }
+        return RunActivity.NO_WEATHER;
     }
 
     private static boolean isRunningType(String type) {

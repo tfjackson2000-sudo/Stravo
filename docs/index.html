@@ -198,6 +198,15 @@
       </div>
 
       <div class="card">
+        <h2>Weather Impact on Pace &amp; HR</h2>
+        <p id="weatherChartNote" class="muted">Enter your Home City in You → Settings and click Fetch Historical Weather to analyze temperature, wind &amp; rain.</p>
+        <div class="two-col-desktop" style="margin-top: 10px;">
+          <div id="weatherBreakdown" class="zone-table"></div>
+          <div class="chart-box"><canvas id="chartWeatherEff"></canvas></div>
+        </div>
+      </div>
+
+      <div class="card">
         <h2>Garmin VO2 Max &amp; Resting HR</h2>
         <p id="wellnessChartNote" class="muted">Blue = VO2 Max (left) &bull; Cyan = Resting HR bpm (right)</p>
         <div class="chart-box"><canvas id="chartWellness"></canvas></div>
@@ -235,6 +244,7 @@
       <div class="card coach-shell">
         <div class="chip-group scroll-x coach-prompts">
           <button class="chip prompt-chip" data-prompt="Analyze my heart rate compared to pace over time, my aerobic efficiency, and my Garmin VO2 Max / resting HR / HRV. Am I getting aerobically fitter?">HR vs Pace fitness</button>
+          <button class="chip prompt-chip" data-prompt="How do temperature, humidity, wind, and rain affect my running pace and heart rate, and how should I adjust my pacing in tough weather?">Weather &amp; HR impact</button>
           <button class="chip prompt-chip" data-prompt="Review my running over the last 4 weeks. What looks strong and what should I adjust?">Review last 4 weeks</button>
           <button class="chip prompt-chip" data-prompt="How has my running volume, pace, and aerobic efficiency trended across the years?">Multi-year trend</button>
           <button class="chip prompt-chip" data-prompt="Look at my recent weekly mileage ramp and ACWR. Am I increasing volume safely?">Mileage ramp check</button>
@@ -320,9 +330,13 @@
         <input type="text" id="inputProfileDays" class="input" placeholder="e.g. 4 days/week, long run Sundays" />
         <label class="field-label" for="inputProfileNotes">Injuries / Coaching Notes</label>
         <input type="text" id="inputProfileNotes" class="input" placeholder="e.g. Left calf gets tight on back-to-back speed days" />
-        <div class="btn-row">
+        <label class="field-label" for="inputWeatherCity">Home City for Historical Weather (Free via Open-Meteo)</label>
+        <input type="text" id="inputWeatherCity" class="input" placeholder="e.g. Swansea, UK" />
+        <div class="btn-row wrap">
           <button id="btnSaveProfile" class="btn btn-primary">Save Athlete Profile</button>
+          <button id="btnFetchWeather" class="btn btn-outline">Fetch Historical Weather (Free)</button>
         </div>
+        <p id="weatherSyncStatus" class="muted small hidden" style="margin-top: 8px;"></p>
       </div>
 
       <div class="two-col-desktop">
