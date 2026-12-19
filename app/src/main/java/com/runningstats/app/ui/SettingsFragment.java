@@ -1,7 +1,10 @@
 package com.runningstats.app.ui;
 
+import android.Manifest;
+import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -24,6 +27,8 @@ import com.runningstats.app.R;
 import com.runningstats.app.data.PrefsManager;
 import com.runningstats.app.data.StatsCalculator;
 import com.runningstats.app.model.RunActivity;
+import com.runningstats.app.notify.MorningReportNotifier;
+import com.runningstats.app.notify.MorningReportScheduler;
 import com.runningstats.app.util.FormatUtils;
 
 import java.util.List;
@@ -32,6 +37,11 @@ import java.util.Locale;
 public class SettingsFragment extends Fragment implements RefreshableFragment {
 
     private MaterialSwitch switchUseMiles;
+    private MaterialSwitch switchMorningReport;
+    private MaterialButton btnMorningTime;
+    private MaterialButton btnTestMorning;
+    private TextView tvMorningStatus;
+
     private TextView tvConnectionStatus;
     private TextInputEditText etIntervalsKey;
     private MaterialButton btnSaveAndSync;
@@ -62,6 +72,8 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
     private MaterialButton btnDisconnect;
 
     private ActivityResultLauncher<String[]> csvPickerLauncher;
+    private ActivityResultLauncher<String> notifPermissionLauncher;
+    private boolean pendingTestAfterPermission = false;
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -71,6 +83,30 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
                 uri -> {
                     if (uri != null) {
                         promptCsvUnitsAndImport(uri);
+                    }
+                }
+        );
+        notifPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestPermission(),
+                granted -> {
+                    MainActivity host = getHostActivity();
+                    if (host == null || !isAdded()) return;
+                    if (granted) {
+                        if (pendingTestAfterPermission) {
+                            pendingTestAfterPermission = false;
+                            triggerTestMorningReport();
+                        } else {
+                            host.getPrefs().setMorningReportEnabled(true);
+                            MorningReportScheduler.scheduleNext(requireContext());
+                            Toast.makeText(requireContext(), "Daily Morning Report enabled!", Toast.LENGTH_SHORT).show();
+                            refreshData();
+                        }
+                    } else {
+                        pendingTestAfterPermission = false;
+                        host.getPrefs().setMorningReportEnabled(false);
+                        switchMorningReport.setChecked(false);
+                        Toast.makeText(requireContext(), "Allow notifications in Android settings to receive Morning Reports.", Toast.LENGTH_LONG).show();
+                        refreshData();
                     }
                 }
         );
@@ -87,6 +123,10 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         super.onViewCreated(view, savedInstanceState);
 
         switchUseMiles = view.findViewById(R.id.switchUseMiles);
+        switchMorningReport = view.findViewById(R.id.switchMorningReport);
+        btnMorningTime = view.findViewById(R.id.btnMorningTime);
+        btnTestMorning = view.findViewById(R.id.btnTestMorning);
+        tvMorningStatus = view.findViewById(R.id.tvMorningStatus);
         tvConnectionStatus = view.findViewById(R.id.tvConnectionStatus);
         etIntervalsKey = view.findViewById(R.id.etIntervalsKey);
         btnSaveAndSync = view.findViewById(R.id.btnSaveAndSync);
@@ -123,6 +163,54 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
             if (host == null) return;
             host.getPrefs().setUseMiles(isChecked);
             Toast.makeText(requireContext(), isChecked ? "Switched to Miles (mi)" : "Switched to Kilometers (km)", Toast.LENGTH_SHORT).show();
+        });
+
+        switchMorningReport.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (!buttonView.isPressed()) return;
+            MainActivity host = getHostActivity();
+            if (host == null) return;
+            if (isChecked) {
+                if (!MorningReportNotifier.hasNotificationPermission(requireContext())
+                        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pendingTestAfterPermission = false;
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+                } else {
+                    host.getPrefs().setMorningReportEnabled(true);
+                    MorningReportScheduler.scheduleNext(requireContext());
+                    Toast.makeText(requireContext(), "Daily Morning Report enabled!", Toast.LENGTH_SHORT).show();
+                    refreshData();
+                }
+            } else {
+                host.getPrefs().setMorningReportEnabled(false);
+                MorningReportScheduler.cancel(requireContext());
+                Toast.makeText(requireContext(), "Daily Morning Report turned off.", Toast.LENGTH_SHORT).show();
+                refreshData();
+            }
+        });
+
+        btnMorningTime.setOnClickListener(v -> {
+            MainActivity host = getHostActivity();
+            if (host == null) return;
+            int curH = host.getPrefs().getMorningReportHour();
+            int curM = host.getPrefs().getMorningReportMinute();
+            new TimePickerDialog(requireContext(), (tp, hourOfDay, minute) -> {
+                host.getPrefs().setMorningReportTime(hourOfDay, minute);
+                if (host.getPrefs().isMorningReportEnabled()) {
+                    MorningReportScheduler.scheduleNext(requireContext());
+                }
+                refreshData();
+                Toast.makeText(requireContext(), String.format(Locale.US, "Morning Report time set to %02d:%02d", hourOfDay, minute), Toast.LENGTH_SHORT).show();
+            }, curH, curM, true).show();
+        });
+
+        btnTestMorning.setOnClickListener(v -> {
+            if (!MorningReportNotifier.hasNotificationPermission(requireContext())
+                    && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pendingTestAfterPermission = true;
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+            } else {
+                triggerTestMorningReport();
+            }
         });
 
         btnSaveAndSync.setOnClickListener(v -> {
@@ -233,6 +321,7 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         if (host == null) return;
         PrefsManager prefs = host.getPrefs();
         switchUseMiles.setChecked(prefs.useMiles());
+        switchMorningReport.setChecked(prefs.isMorningReportEnabled());
         etIntervalsKey.setText(prefs.getIntervalsApiKey());
 
         etProfileAge.setText(prefs.getProfileAge() > 0 ? String.valueOf(prefs.getProfileAge()) : "");
@@ -265,6 +354,15 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
             tvConnectionStatus.setText("Status: Not connected • " + runCount + " runs stored locally");
         }
 
+        String timeStr = String.format(Locale.US, "%02d:%02d", prefs.getMorningReportHour(), prefs.getMorningReportMinute());
+        btnMorningTime.setText("Time: " + timeStr);
+        switchMorningReport.setChecked(prefs.isMorningReportEnabled());
+        if (prefs.isMorningReportEnabled()) {
+            tvMorningStatus.setText("Scheduled daily around " + timeStr + " (syncs fresh Garmin wellness & weather).");
+        } else {
+            tvMorningStatus.setText("Off — toggle on to receive your Garmin summary every morning.");
+        }
+
         double detected = StatsCalculator.detectMaxHrFromRuns(allRuns);
         double effective = StatsCalculator.resolveEffectiveMaxHr(prefs, allRuns);
         if (prefs.getProfileMaxHr() >= 140) {
@@ -281,6 +379,27 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         } else {
             tvDetectedMaxHr.setText("Will auto-detect from Garmin runs once synced (or enter manually).");
         }
+    }
+
+    private void triggerTestMorningReport() {
+        MainActivity host = getHostActivity();
+        if (host == null) return;
+        btnTestMorning.setEnabled(false);
+        tvMorningStatus.setText("Syncing Garmin morning data & sending notification...");
+        host.sendTestMorningReport(new MainActivity.SyncCallback() {
+            @Override
+            public void onProgress(String message) {
+                if (isAdded()) tvMorningStatus.setText(message);
+            }
+
+            @Override
+            public void onComplete(boolean success, String message) {
+                if (!isAdded()) return;
+                btnTestMorning.setEnabled(true);
+                Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show();
+                refreshData();
+            }
+        });
     }
 
     private void runIntervalsSync(boolean fullHistory) {

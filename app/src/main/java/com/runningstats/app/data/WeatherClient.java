@@ -31,6 +31,65 @@ public class WeatherClient {
         void onProgress(String message);
     }
 
+    public static class TodayForecast {
+        public final double currentTempC;
+        public final double minTempC;
+        public final double maxTempC;
+        public final double windKmh;
+        public final int rainChancePct;
+
+        public TodayForecast(double currentTempC, double minTempC, double maxTempC, double windKmh, int rainChancePct) {
+            this.currentTempC = currentTempC;
+            this.minTempC = minTempC;
+            this.maxTempC = maxTempC;
+            this.windKmh = windKmh;
+            this.rainChancePct = rainChancePct;
+        }
+    }
+
+    public static TodayForecast fetchTodayForecast(PrefsManager prefs) {
+        try {
+            if (!prefs.hasWeatherCoords()) {
+                String city = prefs.getWeatherCity();
+                if (city.isEmpty()) return null;
+                geocodeAndSaveCity(prefs, city);
+            }
+            double lat = prefs.getWeatherLat();
+            double lon = prefs.getWeatherLon();
+            String url = String.format(
+                    Locale.US,
+                    "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+                            + "&current=temperature_2m,wind_speed_10m"
+                            + "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max"
+                            + "&wind_speed_unit=kmh&timezone=auto&forecast_days=1",
+                    lat, lon
+            );
+            String body = httpGet(url);
+            JSONObject root = new JSONObject(body);
+            JSONObject current = root.optJSONObject("current");
+            JSONObject daily = root.optJSONObject("daily");
+            if (current == null || daily == null) return null;
+
+            double curTemp = current.optDouble("temperature_2m", RunActivity.NO_WEATHER);
+            if (curTemp <= -90.0) return null;
+            double curWind = current.optDouble("wind_speed_10m", -1.0);
+
+            JSONArray maxArr = daily.optJSONArray("temperature_2m_max");
+            JSONArray minArr = daily.optJSONArray("temperature_2m_min");
+            JSONArray rainArr = daily.optJSONArray("precipitation_probability_max");
+            JSONArray windMaxArr = daily.optJSONArray("wind_speed_10m_max");
+
+            double maxT = optDoubleAt(maxArr, 0, curTemp);
+            double minT = optDoubleAt(minArr, 0, curTemp);
+            double wind = curWind >= 0 ? curWind : optDoubleAt(windMaxArr, 0, -1.0);
+            int rainPct = (rainArr != null && rainArr.length() > 0 && !rainArr.isNull(0)) ? rainArr.optInt(0, -1) : -1;
+
+            return new TodayForecast(curTemp, minT, maxT, wind, rainPct);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     public static String geocodeAndSaveCity(PrefsManager prefs, String cityQuery) throws Exception {
         if (cityQuery == null || cityQuery.trim().isEmpty()) {
             throw new IllegalArgumentException("Enter a city name (e.g. Swansea, UK).");

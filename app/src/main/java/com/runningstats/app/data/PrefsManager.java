@@ -26,6 +26,11 @@ public class PrefsManager {
     private static final String KEY_WEATHER_LAT = "weather_lat";
     private static final String KEY_WEATHER_LON = "weather_lon";
 
+    // Morning Report daily notification settings
+    private static final String KEY_MORNING_ENABLED = "morning_report_enabled";
+    private static final String KEY_MORNING_HOUR = "morning_report_hour";
+    private static final String KEY_MORNING_MINUTE = "morning_report_minute";
+
     public static final String DEFAULT_GEMINI_MODEL = "gemini-pro-latest";
 
     private final SharedPreferences prefs;
@@ -186,6 +191,29 @@ public class PrefsManager {
         prefs.edit()
                 .putLong(KEY_WEATHER_LAT, Double.doubleToRawLongBits(lat))
                 .putLong(KEY_WEATHER_LON, Double.doubleToRawLongBits(lon))
+                .apply();
+    }
+
+    public boolean isMorningReportEnabled() {
+        return prefs.getBoolean(KEY_MORNING_ENABLED, false);
+    }
+
+    public void setMorningReportEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_MORNING_ENABLED, enabled).apply();
+    }
+
+    public int getMorningReportHour() {
+        return prefs.getInt(KEY_MORNING_HOUR, 7);
+    }
+
+    public int getMorningReportMinute() {
+        return prefs.getInt(KEY_MORNING_MINUTE, 30);
+    }
+
+    public void setMorningReportTime(int hour, int minute) {
+        prefs.edit()
+                .putInt(KEY_MORNING_HOUR, Math.max(0, Math.min(23, hour)))
+                .putInt(KEY_MORNING_MINUTE, Math.max(0, Math.min(59, minute)))
                 .apply();
     }
 }

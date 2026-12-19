@@ -16,6 +16,8 @@ import com.runningstats.app.data.IntervalsClient;
 import com.runningstats.app.data.PrefsManager;
 import com.runningstats.app.data.RunDatabaseHelper;
 import com.runningstats.app.data.WeatherClient;
+import com.runningstats.app.notify.MorningReportNotifier;
+import com.runningstats.app.notify.MorningReportScheduler;
 import com.runningstats.app.ui.CoachFragment;
 import com.runningstats.app.ui.DashboardFragment;
 import com.runningstats.app.ui.GraphsFragment;
@@ -80,6 +82,11 @@ public class MainActivity extends AppCompatActivity {
 
         if (savedInstanceState == null) {
             bottomNav.setSelectedItemId(R.id.nav_dashboard);
+        }
+
+        MorningReportNotifier.ensureChannel(this);
+        if (prefs.isMorningReportEnabled()) {
+            MorningReportScheduler.scheduleNext(this);
         }
     }
 
@@ -266,6 +273,25 @@ public class MainActivity extends AppCompatActivity {
                     isSyncing = false;
                     if (callback != null) callback.onComplete(false, err);
                     else Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    public void sendTestMorningReport(SyncCallback callback) {
+        executor.execute(() -> {
+            try {
+                if (callback != null) {
+                    mainHandler.post(() -> callback.onProgress("Syncing latest Garmin morning data & forecast..."));
+                }
+                MorningReportNotifier.syncAndPost(MainActivity.this);
+                mainHandler.post(() -> {
+                    notifyDataChanged();
+                    if (callback != null) callback.onComplete(true, "Morning Report notification sent!");
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    if (callback != null) callback.onComplete(false, "Could not send Morning Report: " + e.getMessage());
                 });
             }
         });
