@@ -85,9 +85,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         MorningReportNotifier.ensureChannel(this);
-        if (prefs.isMorningReportEnabled()) {
-            MorningReportScheduler.scheduleNext(this);
-        }
+        MorningReportScheduler.scheduleAll(this);
     }
 
     @Override
@@ -287,11 +285,30 @@ public class MainActivity extends AppCompatActivity {
                 MorningReportNotifier.syncAndPost(MainActivity.this);
                 mainHandler.post(() -> {
                     notifyDataChanged();
-                    if (callback != null) callback.onComplete(true, "Morning Report notification sent!");
+                    if (callback != null) callback.onComplete(true, "Morning Report notification sent! Tap it to view the full page.");
                 });
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     if (callback != null) callback.onComplete(false, "Could not send Morning Report: " + e.getMessage());
+                });
+            }
+        });
+    }
+
+    public void sendTestEveningReport(SyncCallback callback) {
+        executor.execute(() -> {
+            try {
+                if (callback != null) {
+                    mainHandler.post(() -> callback.onProgress("Building Evening Report & tomorrow's forecast..."));
+                }
+                MorningReportNotifier.syncAndPostEvening(MainActivity.this);
+                mainHandler.post(() -> {
+                    notifyDataChanged();
+                    if (callback != null) callback.onComplete(true, "Evening Report notification sent! Tap it to view the full page.");
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    if (callback != null) callback.onComplete(false, "Could not send Evening Report: " + e.getMessage());
                 });
             }
         });

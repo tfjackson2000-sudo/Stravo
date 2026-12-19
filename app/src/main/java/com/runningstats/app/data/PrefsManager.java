@@ -26,10 +26,13 @@ public class PrefsManager {
     private static final String KEY_WEATHER_LAT = "weather_lat";
     private static final String KEY_WEATHER_LON = "weather_lon";
 
-    // Morning Report daily notification settings
+    // Morning & Evening Report daily notification settings
     private static final String KEY_MORNING_ENABLED = "morning_report_enabled";
     private static final String KEY_MORNING_HOUR = "morning_report_hour";
     private static final String KEY_MORNING_MINUTE = "morning_report_minute";
+    private static final String KEY_EVENING_ENABLED = "evening_report_enabled";
+    private static final String KEY_EVENING_HOUR = "evening_report_hour";
+    private static final String KEY_EVENING_MINUTE = "evening_report_minute";
 
     public static final String DEFAULT_GEMINI_MODEL = "gemini-pro-latest";
 
@@ -214,6 +217,29 @@ public class PrefsManager {
         prefs.edit()
                 .putInt(KEY_MORNING_HOUR, Math.max(0, Math.min(23, hour)))
                 .putInt(KEY_MORNING_MINUTE, Math.max(0, Math.min(59, minute)))
+                .apply();
+    }
+
+    public boolean isEveningReportEnabled() {
+        return prefs.getBoolean(KEY_EVENING_ENABLED, false);
+    }
+
+    public void setEveningReportEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_EVENING_ENABLED, enabled).apply();
+    }
+
+    public int getEveningReportHour() {
+        return prefs.getInt(KEY_EVENING_HOUR, 21);
+    }
+
+    public int getEveningReportMinute() {
+        return prefs.getInt(KEY_EVENING_MINUTE, 0);
+    }
+
+    public void setEveningReportTime(int hour, int minute) {
+        prefs.edit()
+                .putInt(KEY_EVENING_HOUR, Math.max(0, Math.min(23, hour)))
+                .putInt(KEY_EVENING_MINUTE, Math.max(0, Math.min(59, minute)))
                 .apply();
     }
 }

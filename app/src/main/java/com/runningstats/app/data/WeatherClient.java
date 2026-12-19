@@ -47,7 +47,17 @@ public class WeatherClient {
         }
     }
 
-    public static TodayForecast fetchTodayForecast(PrefsManager prefs) {
+    public static class TwoDayForecast {
+        public final TodayForecast today;
+        public final TodayForecast tomorrow;
+
+        public TwoDayForecast(TodayForecast today, TodayForecast tomorrow) {
+            this.today = today;
+            this.tomorrow = tomorrow;
+        }
+    }
+
+    public static TwoDayForecast fetchTwoDayForecast(PrefsManager prefs) {
         try {
             if (!prefs.hasWeatherCoords()) {
                 String city = prefs.getWeatherCity();
@@ -61,33 +71,50 @@ public class WeatherClient {
                     "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
                             + "&current=temperature_2m,wind_speed_10m"
                             + "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max"
-                            + "&wind_speed_unit=kmh&timezone=auto&forecast_days=1",
+                            + "&wind_speed_unit=kmh&timezone=auto&forecast_days=2",
                     lat, lon
             );
             String body = httpGet(url);
             JSONObject root = new JSONObject(body);
             JSONObject current = root.optJSONObject("current");
             JSONObject daily = root.optJSONObject("daily");
-            if (current == null || daily == null) return null;
-
-            double curTemp = current.optDouble("temperature_2m", RunActivity.NO_WEATHER);
-            if (curTemp <= -90.0) return null;
-            double curWind = current.optDouble("wind_speed_10m", -1.0);
+            if (daily == null) return null;
 
             JSONArray maxArr = daily.optJSONArray("temperature_2m_max");
             JSONArray minArr = daily.optJSONArray("temperature_2m_min");
             JSONArray rainArr = daily.optJSONArray("precipitation_probability_max");
             JSONArray windMaxArr = daily.optJSONArray("wind_speed_10m_max");
 
-            double maxT = optDoubleAt(maxArr, 0, curTemp);
-            double minT = optDoubleAt(minArr, 0, curTemp);
-            double wind = curWind >= 0 ? curWind : optDoubleAt(windMaxArr, 0, -1.0);
-            int rainPct = (rainArr != null && rainArr.length() > 0 && !rainArr.isNull(0)) ? rainArr.optInt(0, -1) : -1;
+            double curTemp = current != null ? current.optDouble("temperature_2m", RunActivity.NO_WEATHER) : RunActivity.NO_WEATHER;
+            double curWind = current != null ? current.optDouble("wind_speed_10m", -1.0) : -1.0;
 
-            return new TodayForecast(curTemp, minT, maxT, wind, rainPct);
+            double t0Max = optDoubleAt(maxArr, 0, curTemp);
+            double t0Min = optDoubleAt(minArr, 0, curTemp);
+            double t0Cur = curTemp > -90.0 ? curTemp : (t0Max + t0Min) / 2.0;
+            double t0Wind = curWind >= 0 ? curWind : optDoubleAt(windMaxArr, 0, -1.0);
+            int t0Rain = (rainArr != null && rainArr.length() > 0 && !rainArr.isNull(0)) ? rainArr.optInt(0, -1) : -1;
+            TodayForecast todayFc = t0Cur > -90.0 ? new TodayForecast(t0Cur, t0Min, t0Max, t0Wind, t0Rain) : null;
+
+            TodayForecast tomorrowFc = null;
+            if (maxArr != null && maxArr.length() > 1 && minArr != null && minArr.length() > 1) {
+                double t1Max = optDoubleAt(maxArr, 1, RunActivity.NO_WEATHER);
+                double t1Min = optDoubleAt(minArr, 1, RunActivity.NO_WEATHER);
+                if (t1Max > -90.0 && t1Min > -90.0) {
+                    double t1Mid = (t1Max + t1Min) / 2.0;
+                    double t1Wind = optDoubleAt(windMaxArr, 1, -1.0);
+                    int t1Rain = (rainArr != null && rainArr.length() > 1 && !rainArr.isNull(1)) ? rainArr.optInt(1, -1) : -1;
+                    tomorrowFc = new TodayForecast(t1Mid, t1Min, t1Max, t1Wind, t1Rain);
+                }
+            }
+            return new TwoDayForecast(todayFc, tomorrowFc);
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    public static TodayForecast fetchTodayForecast(PrefsManager prefs) {
+        TwoDayForecast fc = fetchTwoDayForecast(prefs);
+        return fc != null ? fc.today : null;
     }
 
     public static String geocodeAndSaveCity(PrefsManager prefs, String cityQuery) throws Exception {

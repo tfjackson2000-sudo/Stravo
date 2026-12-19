@@ -1,5 +1,6 @@
 package com.runningstats.app.ui;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -16,6 +17,7 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.chip.ChipGroup;
 import com.runningstats.app.MainActivity;
 import com.runningstats.app.R;
+import com.runningstats.app.ReportActivity;
 import com.runningstats.app.data.PrefsManager;
 import com.runningstats.app.data.StatsCalculator;
 import com.runningstats.app.model.RunActivity;
@@ -37,6 +39,7 @@ public class DashboardFragment extends Fragment implements RefreshableFragment {
     private TextView tvAllRuns, tvAllTime, tvAllDistance, tvAllCompare;
     private TextView tvSyncStatus;
     private TextView tvSyncSubtitle;
+    private MaterialButton btnOpenReport;
     private MaterialButton btnSyncNow;
     private ChipGroup chipGroupPeriod;
 
@@ -84,6 +87,7 @@ public class DashboardFragment extends Fragment implements RefreshableFragment {
         tvAllCompare = view.findViewById(R.id.tvAllCompare);
         tvSyncStatus = view.findViewById(R.id.tvSyncStatus);
         tvSyncSubtitle = view.findViewById(R.id.tvSyncSubtitle);
+        btnOpenReport = view.findViewById(R.id.btnOpenReport);
         btnSyncNow = view.findViewById(R.id.btnSyncNow);
         chipGroupPeriod = view.findViewById(R.id.chipGroupPeriod);
 
@@ -101,6 +105,11 @@ public class DashboardFragment extends Fragment implements RefreshableFragment {
         tvHighlights = view.findViewById(R.id.tvHighlights);
 
         swipeRefresh.setOnRefreshListener(this::triggerSync);
+
+        btnOpenReport.setOnClickListener(v -> {
+            Intent intent = new Intent(requireContext(), ReportActivity.class);
+            startActivity(intent);
+        });
 
         btnSyncNow.setOnClickListener(v -> {
             MainActivity host = getHostActivity();

@@ -24,6 +24,7 @@ import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.textfield.TextInputEditText;
 import com.runningstats.app.MainActivity;
 import com.runningstats.app.R;
+import com.runningstats.app.ReportActivity;
 import com.runningstats.app.data.PrefsManager;
 import com.runningstats.app.data.StatsCalculator;
 import com.runningstats.app.model.RunActivity;
@@ -41,6 +42,12 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
     private MaterialButton btnMorningTime;
     private MaterialButton btnTestMorning;
     private TextView tvMorningStatus;
+
+    private MaterialSwitch switchEveningReport;
+    private MaterialButton btnEveningTime;
+    private MaterialButton btnTestEvening;
+    private TextView tvEveningStatus;
+    private MaterialButton btnOpenReportPage;
 
     private TextView tvConnectionStatus;
     private TextInputEditText etIntervalsKey;
@@ -73,7 +80,8 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
 
     private ActivityResultLauncher<String[]> csvPickerLauncher;
     private ActivityResultLauncher<String> notifPermissionLauncher;
-    private boolean pendingTestAfterPermission = false;
+    // 0 = enable morning, 1 = test morning, 2 = enable evening, 3 = test evening
+    private int pendingNotifAction = 0;
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -92,9 +100,15 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
                     MainActivity host = getHostActivity();
                     if (host == null || !isAdded()) return;
                     if (granted) {
-                        if (pendingTestAfterPermission) {
-                            pendingTestAfterPermission = false;
+                        if (pendingNotifAction == 1) {
                             triggerTestMorningReport();
+                        } else if (pendingNotifAction == 2) {
+                            host.getPrefs().setEveningReportEnabled(true);
+                            MorningReportScheduler.scheduleNextEvening(requireContext());
+                            Toast.makeText(requireContext(), "Daily Evening Report enabled!", Toast.LENGTH_SHORT).show();
+                            refreshData();
+                        } else if (pendingNotifAction == 3) {
+                            triggerTestEveningReport();
                         } else {
                             host.getPrefs().setMorningReportEnabled(true);
                             MorningReportScheduler.scheduleNext(requireContext());
@@ -102,10 +116,14 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
                             refreshData();
                         }
                     } else {
-                        pendingTestAfterPermission = false;
-                        host.getPrefs().setMorningReportEnabled(false);
-                        switchMorningReport.setChecked(false);
-                        Toast.makeText(requireContext(), "Allow notifications in Android settings to receive Morning Reports.", Toast.LENGTH_LONG).show();
+                        if (pendingNotifAction == 2) {
+                            host.getPrefs().setEveningReportEnabled(false);
+                            switchEveningReport.setChecked(false);
+                        } else if (pendingNotifAction == 0) {
+                            host.getPrefs().setMorningReportEnabled(false);
+                            switchMorningReport.setChecked(false);
+                        }
+                        Toast.makeText(requireContext(), "Allow notifications in Android settings to receive Daily Reports.", Toast.LENGTH_LONG).show();
                         refreshData();
                     }
                 }
@@ -127,6 +145,11 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         btnMorningTime = view.findViewById(R.id.btnMorningTime);
         btnTestMorning = view.findViewById(R.id.btnTestMorning);
         tvMorningStatus = view.findViewById(R.id.tvMorningStatus);
+        switchEveningReport = view.findViewById(R.id.switchEveningReport);
+        btnEveningTime = view.findViewById(R.id.btnEveningTime);
+        btnTestEvening = view.findViewById(R.id.btnTestEvening);
+        tvEveningStatus = view.findViewById(R.id.tvEveningStatus);
+        btnOpenReportPage = view.findViewById(R.id.btnOpenReportPage);
         tvConnectionStatus = view.findViewById(R.id.tvConnectionStatus);
         etIntervalsKey = view.findViewById(R.id.etIntervalsKey);
         btnSaveAndSync = view.findViewById(R.id.btnSaveAndSync);
@@ -172,7 +195,7 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
             if (isChecked) {
                 if (!MorningReportNotifier.hasNotificationPermission(requireContext())
                         && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pendingTestAfterPermission = false;
+                    pendingNotifAction = 0;
                     notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
                 } else {
                     host.getPrefs().setMorningReportEnabled(true);
@@ -206,11 +229,64 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         btnTestMorning.setOnClickListener(v -> {
             if (!MorningReportNotifier.hasNotificationPermission(requireContext())
                     && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pendingTestAfterPermission = true;
+                pendingNotifAction = 1;
                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
             } else {
                 triggerTestMorningReport();
             }
+        });
+
+        switchEveningReport.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (!buttonView.isPressed()) return;
+            MainActivity host = getHostActivity();
+            if (host == null) return;
+            if (isChecked) {
+                if (!MorningReportNotifier.hasNotificationPermission(requireContext())
+                        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pendingNotifAction = 2;
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+                } else {
+                    host.getPrefs().setEveningReportEnabled(true);
+                    MorningReportScheduler.scheduleNextEvening(requireContext());
+                    Toast.makeText(requireContext(), "Daily Evening Report enabled!", Toast.LENGTH_SHORT).show();
+                    refreshData();
+                }
+            } else {
+                host.getPrefs().setEveningReportEnabled(false);
+                MorningReportScheduler.cancelEvening(requireContext());
+                Toast.makeText(requireContext(), "Daily Evening Report turned off.", Toast.LENGTH_SHORT).show();
+                refreshData();
+            }
+        });
+
+        btnEveningTime.setOnClickListener(v -> {
+            MainActivity host = getHostActivity();
+            if (host == null) return;
+            int curH = host.getPrefs().getEveningReportHour();
+            int curM = host.getPrefs().getEveningReportMinute();
+            new TimePickerDialog(requireContext(), (tp, hourOfDay, minute) -> {
+                host.getPrefs().setEveningReportTime(hourOfDay, minute);
+                if (host.getPrefs().isEveningReportEnabled()) {
+                    MorningReportScheduler.scheduleNextEvening(requireContext());
+                }
+                refreshData();
+                Toast.makeText(requireContext(), String.format(Locale.US, "Evening Report time set to %02d:%02d", hourOfDay, minute), Toast.LENGTH_SHORT).show();
+            }, curH, curM, true).show();
+        });
+
+        btnTestEvening.setOnClickListener(v -> {
+            if (!MorningReportNotifier.hasNotificationPermission(requireContext())
+                    && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pendingNotifAction = 3;
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+            } else {
+                triggerTestEveningReport();
+            }
+        });
+
+        btnOpenReportPage.setOnClickListener(v -> {
+            Intent intent = new Intent(requireContext(), ReportActivity.class);
+            startActivity(intent);
         });
 
         btnSaveAndSync.setOnClickListener(v -> {
@@ -322,6 +398,7 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         PrefsManager prefs = host.getPrefs();
         switchUseMiles.setChecked(prefs.useMiles());
         switchMorningReport.setChecked(prefs.isMorningReportEnabled());
+        switchEveningReport.setChecked(prefs.isEveningReportEnabled());
         etIntervalsKey.setText(prefs.getIntervalsApiKey());
 
         etProfileAge.setText(prefs.getProfileAge() > 0 ? String.valueOf(prefs.getProfileAge()) : "");
@@ -363,6 +440,15 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
             tvMorningStatus.setText("Off — toggle on to receive your Garmin summary every morning.");
         }
 
+        String evTimeStr = String.format(Locale.US, "%02d:%02d", prefs.getEveningReportHour(), prefs.getEveningReportMinute());
+        btnEveningTime.setText("Time: " + evTimeStr);
+        switchEveningReport.setChecked(prefs.isEveningReportEnabled());
+        if (prefs.isEveningReportEnabled()) {
+            tvEveningStatus.setText("Scheduled daily around " + evTimeStr + " (recap, sleep need & tomorrow's outlook).");
+        } else {
+            tvEveningStatus.setText("Off — toggle on for your evening wind-down & sleep coach.");
+        }
+
         double detected = StatsCalculator.detectMaxHrFromRuns(allRuns);
         double effective = StatsCalculator.resolveEffectiveMaxHr(prefs, allRuns);
         if (prefs.getProfileMaxHr() >= 140) {
@@ -396,6 +482,27 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
             public void onComplete(boolean success, String message) {
                 if (!isAdded()) return;
                 btnTestMorning.setEnabled(true);
+                Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show();
+                refreshData();
+            }
+        });
+    }
+
+    private void triggerTestEveningReport() {
+        MainActivity host = getHostActivity();
+        if (host == null) return;
+        btnTestEvening.setEnabled(false);
+        tvEveningStatus.setText("Building Evening Report & tomorrow's forecast...");
+        host.sendTestEveningReport(new MainActivity.SyncCallback() {
+            @Override
+            public void onProgress(String message) {
+                if (isAdded()) tvEveningStatus.setText(message);
+            }
+
+            @Override
+            public void onComplete(boolean success, String message) {
+                if (!isAdded()) return;
+                btnTestEvening.setEnabled(true);
                 Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show();
                 refreshData();
             }
