@@ -22,6 +22,7 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.textfield.TextInputEditText;
+import com.runningstats.app.BuildConfig;
 import com.runningstats.app.MainActivity;
 import com.runningstats.app.R;
 import com.runningstats.app.ReportActivity;
@@ -30,6 +31,7 @@ import com.runningstats.app.data.StatsCalculator;
 import com.runningstats.app.model.RunActivity;
 import com.runningstats.app.notify.MorningReportNotifier;
 import com.runningstats.app.notify.MorningReportScheduler;
+import com.runningstats.app.update.AppUpdater;
 import com.runningstats.app.util.FormatUtils;
 
 import java.util.List;
@@ -74,6 +76,11 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
     private TextInputEditText etGeminiKey;
     private TextInputEditText etGeminiModel;
     private MaterialButton btnSaveAi;
+
+    private TextView tvAppVersion;
+    private TextView tvUpdateStatus;
+    private MaterialButton btnCheckUpdate;
+    private MaterialButton btnDownloadLatestApk;
 
     private MaterialButton btnClearData;
     private MaterialButton btnDisconnect;
@@ -175,6 +182,11 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         etGeminiKey = view.findViewById(R.id.etGeminiKey);
         etGeminiModel = view.findViewById(R.id.etGeminiModel);
         btnSaveAi = view.findViewById(R.id.btnSaveAi);
+
+        tvAppVersion = view.findViewById(R.id.tvAppVersion);
+        tvUpdateStatus = view.findViewById(R.id.tvUpdateStatus);
+        btnCheckUpdate = view.findViewById(R.id.btnCheckUpdate);
+        btnDownloadLatestApk = view.findViewById(R.id.btnDownloadLatestApk);
 
         btnClearData = view.findViewById(R.id.btnClearData);
         btnDisconnect = view.findViewById(R.id.btnDisconnect);
@@ -382,6 +394,35 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
                 })
                 .show());
 
+        btnCheckUpdate.setOnClickListener(v -> {
+            MainActivity host = getHostActivity();
+            if (host == null) return;
+            btnCheckUpdate.setEnabled(false);
+            tvUpdateStatus.setText("Checking GitHub Releases for updates...");
+            host.checkForAppUpdate(true, new MainActivity.SyncCallback() {
+                @Override
+                public void onProgress(String message) {
+                    if (isAdded()) tvUpdateStatus.setText(message);
+                }
+
+                @Override
+                public void onComplete(boolean success, String message) {
+                    if (!isAdded()) return;
+                    btnCheckUpdate.setEnabled(true);
+                    tvUpdateStatus.setText(message);
+                    if (!message.startsWith("Update available")) {
+                        Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+        });
+
+        btnDownloadLatestApk.setOnClickListener(v -> {
+            MainActivity host = getHostActivity();
+            if (host == null) return;
+            host.downloadAndInstallUpdate(AppUpdater.DEFAULT_APK_URL, "Latest");
+        });
+
         btnDisconnect.setOnClickListener(v -> {
             MainActivity host = getHostActivity();
             if (host == null) return;
@@ -465,6 +506,12 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         } else {
             tvDetectedMaxHr.setText("Will auto-detect from Garmin runs once synced (or enter manually).");
         }
+        tvAppVersion.setText(String.format(
+                Locale.US,
+                "Installed: Stravo v%s (Build %d)",
+                BuildConfig.VERSION_NAME,
+                BuildConfig.VERSION_CODE
+        ));
     }
 
     private void triggerTestMorningReport() {

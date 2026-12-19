@@ -34,6 +34,10 @@ public class PrefsManager {
     private static final String KEY_EVENING_HOUR = "evening_report_hour";
     private static final String KEY_EVENING_MINUTE = "evening_report_minute";
 
+    // In-app APK update checker state
+    private static final String KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms";
+    private static final String KEY_SKIPPED_UPDATE_VERSION = "skipped_update_version";
+
     public static final String DEFAULT_GEMINI_MODEL = "gemini-pro-latest";
 
     private final SharedPreferences prefs;
@@ -241,5 +245,21 @@ public class PrefsManager {
                 .putInt(KEY_EVENING_HOUR, Math.max(0, Math.min(23, hour)))
                 .putInt(KEY_EVENING_MINUTE, Math.max(0, Math.min(59, minute)))
                 .apply();
+    }
+
+    public long getLastUpdateCheckMs() {
+        return prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L);
+    }
+
+    public void setLastUpdateCheckMs(long timestampMs) {
+        prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, timestampMs).apply();
+    }
+
+    public int getSkippedUpdateVersion() {
+        return prefs.getInt(KEY_SKIPPED_UPDATE_VERSION, 0);
+    }
+
+    public void setSkippedUpdateVersion(int versionCode) {
+        prefs.edit().putInt(KEY_SKIPPED_UPDATE_VERSION, versionCode).apply();
     }
 }

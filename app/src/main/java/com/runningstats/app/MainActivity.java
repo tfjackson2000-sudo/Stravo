@@ -1,16 +1,25 @@
 package com.runningstats.app;
 
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.Fragment;
 
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.runningstats.app.data.GarminCsvImporter;
 import com.runningstats.app.data.IntervalsClient;
 import com.runningstats.app.data.PrefsManager;
@@ -24,9 +33,13 @@ import com.runningstats.app.ui.GraphsFragment;
 import com.runningstats.app.ui.RefreshableFragment;
 import com.runningstats.app.ui.RunsFragment;
 import com.runningstats.app.ui.SettingsFragment;
+import com.runningstats.app.update.AppUpdater;
 
+import java.io.File;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -38,13 +51,18 @@ public class MainActivity extends AppCompatActivity {
     private PrefsManager prefs;
     private RunDatabaseHelper db;
     private ExecutorService executor;
+    private ExecutorService updateExecutor;
     private Handler mainHandler;
 
     private static final long AUTO_SYNC_INTERVAL_MS = 30L * 60L * 1000L; // 30 minutes
+    private static final long AUTO_UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L; // 6 hours
 
     private MaterialToolbar toolbar;
     private BottomNavigationView bottomNav;
     private boolean isSyncing = false;
+    private boolean isDownloadingUpdate = false;
+    private File pendingInstallApk = null;
+    private ActivityResultLauncher<Intent> installPermissionLauncher;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,7 +72,23 @@ public class MainActivity extends AppCompatActivity {
         prefs = new PrefsManager(this);
         db = new RunDatabaseHelper(this);
         executor = Executors.newSingleThreadExecutor();
+        updateExecutor = Executors.newSingleThreadExecutor();
         mainHandler = new Handler(Looper.getMainLooper());
+
+        installPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    File apk = pendingInstallApk != null ? pendingInstallApk : AppUpdater.getCachedApkIfValid(this);
+                    if (apk != null && apk.exists()) {
+                        if (AppUpdater.canInstallPackages(this)) {
+                            pendingInstallApk = null;
+                            AppUpdater.launchApkInstaller(this, apk);
+                        } else {
+                            Toast.makeText(this, "Install permission not granted. Enable 'Allow from this source' to install updates.", Toast.LENGTH_LONG).show();
+                        }
+                    }
+                }
+        );
 
         toolbar = findViewById(R.id.topToolbar);
         bottomNav = findViewById(R.id.bottomNav);
@@ -86,6 +120,7 @@ public class MainActivity extends AppCompatActivity {
 
         MorningReportNotifier.ensureChannel(this);
         MorningReportScheduler.scheduleAll(this);
+        maybeAutoCheckUpdate();
     }
 
     @Override
@@ -122,6 +157,9 @@ public class MainActivity extends AppCompatActivity {
         super.onDestroy();
         if (executor != null) {
             executor.shutdownNow();
+        }
+        if (updateExecutor != null) {
+            updateExecutor.shutdownNow();
         }
     }
 
@@ -353,5 +391,169 @@ public class MainActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    // ---------- In-App APK Update Checker & Direct Installer ----------
+
+    private void maybeAutoCheckUpdate() {
+        long elapsed = System.currentTimeMillis() - prefs.getLastUpdateCheckMs();
+        if (elapsed < AUTO_UPDATE_CHECK_INTERVAL_MS) {
+            return;
+        }
+        checkForAppUpdate(false, null);
+    }
+
+    public void checkForAppUpdate(boolean manual, SyncCallback callback) {
+        updateExecutor.execute(() -> {
+            try {
+                if (manual && callback != null) {
+                    mainHandler.post(() -> callback.onProgress("Checking GitHub Releases for latest Stravo APK..."));
+                }
+                AppUpdater.UpdateInfo info = AppUpdater.checkForUpdate();
+                prefs.setLastUpdateCheckMs(System.currentTimeMillis());
+
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+
+                    if (info.isNewerThanInstalled()) {
+                        String foundMsg = "Update available: Stravo v" + info.versionName;
+                        if (callback != null) callback.onComplete(true, foundMsg);
+                        if (manual || info.versionCode != prefs.getSkippedUpdateVersion()) {
+                            showUpdateAvailableDialog(info, manual);
+                        }
+                    } else {
+                        String upToDateMsg = "You're on the latest version (Stravo v" + BuildConfig.VERSION_NAME + ").";
+                        if (callback != null) {
+                            callback.onComplete(true, upToDateMsg);
+                        } else if (manual) {
+                            Toast.makeText(MainActivity.this, upToDateMsg, Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (manual) {
+                        String err = "Could not check for updates: " + e.getMessage();
+                        if (callback != null) callback.onComplete(false, err);
+                        else Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        });
+    }
+
+    private void showUpdateAvailableDialog(AppUpdater.UpdateInfo info, boolean manual) {
+        StringBuilder msg = new StringBuilder();
+        msg.append("Installed: v").append(BuildConfig.VERSION_NAME)
+                .append(" (Build ").append(BuildConfig.VERSION_CODE).append(")\n");
+        msg.append("Available: v").append(info.versionName);
+        if (info.versionCode > 0) {
+            msg.append(" (Build ").append(info.versionCode).append(")");
+        }
+        if (!info.notes.isEmpty()) {
+            msg.append("\n\nWhat's new:\n").append(info.notes);
+        }
+        msg.append("\n\nDownloads and installs directly in-place — your API keys, runs, and settings stay intact.");
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Stravo Update Available")
+                .setMessage(msg.toString())
+                .setPositiveButton("Download & Install", (d, w) ->
+                        downloadAndInstallUpdate(info.apkUrl, "v" + info.versionName))
+                .setNegativeButton("Later", (d, w) -> {
+                    if (!manual && info.versionCode > 0) {
+                        prefs.setSkippedUpdateVersion(info.versionCode);
+                    }
+                })
+                .show();
+    }
+
+    public void downloadAndInstallUpdate(String apkUrl, String versionLabel) {
+        if (isDownloadingUpdate) {
+            Toast.makeText(this, "Update download already in progress...", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        isDownloadingUpdate = true;
+
+        View dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_update_progress, null);
+        TextView tvMsg = dialogView.findViewById(R.id.tvUpdateProgressMsg);
+        ProgressBar pb = dialogView.findViewById(R.id.progressUpdateDownload);
+        TextView tvBytes = dialogView.findViewById(R.id.tvUpdateProgressBytes);
+
+        String label = (versionLabel != null && !versionLabel.isEmpty()) ? ("Stravo " + versionLabel) : "latest Stravo APK";
+        tvMsg.setText("Downloading " + label + "...");
+
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        AlertDialog progressDialog = new MaterialAlertDialogBuilder(this)
+                .setTitle("Downloading Update")
+                .setView(dialogView)
+                .setCancelable(false)
+                .setNegativeButton("Cancel", (d, w) -> cancelled.set(true))
+                .show();
+
+        updateExecutor.execute(() -> {
+            try {
+                File apkFile = AppUpdater.downloadApk(
+                        MainActivity.this,
+                        apkUrl,
+                        (bytesRead, totalBytes, percent) -> mainHandler.post(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (percent >= 0 && totalBytes > 0) {
+                                pb.setIndeterminate(false);
+                                pb.setProgress(percent);
+                                tvBytes.setText(String.format(
+                                        Locale.US,
+                                        "%.1f MB / %.1f MB (%d%%)",
+                                        bytesRead / (1024.0 * 1024.0),
+                                        totalBytes / (1024.0 * 1024.0),
+                                        percent
+                                ));
+                            } else {
+                                pb.setIndeterminate(true);
+                                tvBytes.setText(String.format(
+                                        Locale.US,
+                                        "%.1f MB downloaded...",
+                                        bytesRead / (1024.0 * 1024.0)
+                                ));
+                            }
+                        }),
+                        cancelled
+                );
+
+                mainHandler.post(() -> {
+                    isDownloadingUpdate = false;
+                    if (progressDialog.isShowing()) progressDialog.dismiss();
+                    if (isFinishing() || isDestroyed()) return;
+                    installDownloadedApk(apkFile);
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    isDownloadingUpdate = false;
+                    if (progressDialog.isShowing()) progressDialog.dismiss();
+                    if (isFinishing() || isDestroyed()) return;
+                    if (cancelled.get()) {
+                        Toast.makeText(MainActivity.this, "Update download cancelled.", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(MainActivity.this, "Update failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        });
+    }
+
+    private void installDownloadedApk(File apkFile) {
+        if (AppUpdater.canInstallPackages(this)) {
+            AppUpdater.launchApkInstaller(this, apkFile);
+        } else {
+            pendingInstallApk = apkFile;
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle("One-Time Install Permission")
+                    .setMessage("Stravo has downloaded the update APK.\n\nAndroid requires a one-time permission to let Stravo install updates. Tap 'Open Settings', switch 'Allow from this source' ON, then press Back to install automatically.")
+                    .setPositiveButton("Open Settings", (d, w) ->
+                            installPermissionLauncher.launch(AppUpdater.buildInstallPermissionIntent(this)))
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        }
     }
 }

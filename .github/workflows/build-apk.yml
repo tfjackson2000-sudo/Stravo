@@ -44,20 +44,41 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Prepare APK file
-        run: cp app/build/outputs/apk/debug/app-debug.apk Stravo.apk
+      - name: Prepare APK and version metadata
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Stravo.apk
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          python3 - "$GITHUB_RUN_NUMBER" "${GITHUB_SHA::7}" "$GITHUB_REPOSITORY" "$COMMIT_MSG" <<'EOF'
+          import json, sys, datetime
+          run_num = int(sys.argv[1]) if sys.argv[1].isdigit() else 1
+          commit = sys.argv[2]
+          repo = sys.argv[3]
+          msg = sys.argv[4]
+          data = {
+              "versionCode": run_num,
+              "versionName": f"1.0.{run_num}",
+              "commit": commit,
+              "notes": msg,
+              "apkUrl": f"https://github.com/{repo}/releases/latest/download/Stravo.apk",
+              "publishedAt": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+          }
+          with open("version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+          EOF
+          cat version.json
 
       - name: Publish APK to GitHub Releases
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          NOTES="Latest Stravo automatic build from commit ${GITHUB_SHA::7}."
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          NOTES="Stravo v1.0.${GITHUB_RUN_NUMBER} (commit ${GITHUB_SHA::7}): ${COMMIT_MSG}"
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest Stravo.apk --clobber
-            gh release edit latest --title "Stravo (Latest Build)" --notes "$NOTES"
+            gh release upload latest Stravo.apk version.json --clobber
+            gh release edit latest --title "Stravo v1.0.${GITHUB_RUN_NUMBER} (Latest Build)" --notes "$NOTES"
           else
-            gh release create latest Stravo.apk --title "Stravo (Latest Build)" --notes "$NOTES" --latest
+            gh release create latest Stravo.apk version.json --title "Stravo v1.0.${GITHUB_RUN_NUMBER} (Latest Build)" --notes "$NOTES" --latest
           fi
 
       - name: Upload Debug APK artifact
