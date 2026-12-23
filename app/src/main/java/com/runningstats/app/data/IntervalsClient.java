@@ -4,6 +4,7 @@ import android.util.Base64;
 
 import com.runningstats.app.model.RunActivity;
 import com.runningstats.app.model.WellnessEntry;
+import com.runningstats.app.util.FormatUtils;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -28,7 +29,8 @@ import java.util.Locale;
  * Syncs both Garmin running activities AND Garmin wellness data (VO2 Max, Resting HR, HRV, Sleep, Weight).
  */
 public class IntervalsClient {
-    private static final String BASE_URL = "https://intervals.icu/api/v1/athlete/0";
+    private static final String API_ROOT = "https://intervals.icu/api/v1";
+    private static final String BASE_URL = API_ROOT + "/athlete/0";
 
     public interface SyncProgressListener {
         void onProgress(String message);
@@ -407,5 +409,371 @@ public class IntervalsClient {
         } finally {
             conn.disconnect();
         }
+    }
+
+    /**
+     * Fetches deep Garmin/Intervals telemetry for a specific run:
+     * HR zone times, aerobic decoupling, GAP, stride length, CTL/ATL, structured laps,
+     * and per-km/per-mile splits + 1st-half vs 2nd-half cardiac drift computed from streams.
+     * Returns an empty string if Intervals.icu is not connected or activity cannot be fetched.
+     */
+    public static String fetchActivityDeepSummary(PrefsManager prefs, RunActivity run, boolean useMiles) {
+        if (prefs == null || run == null || !prefs.isIntervalsConnected()) {
+            return "";
+        }
+        String apiKey = prefs.getIntervalsApiKey();
+        try {
+            String realId = resolveIntervalsActivityId(apiKey, run);
+            if (realId == null || realId.isEmpty()) {
+                return "";
+            }
+
+            StringBuilder out = new StringBuilder();
+            String unit = useMiles ? "mi" : "km";
+            double splitLenM = useMiles ? RunActivity.METERS_PER_MILE : RunActivity.METERS_PER_KM;
+
+            // 1) Detailed activity object + structured intervals
+            String actBody = getWithBasicAuth(API_ROOT + "/activity/" + realId + "?intervals=true", apiKey);
+            JSONObject act = new JSONObject(actBody);
+
+            List<String> metaBits = new ArrayList<>();
+            double decoup = optDoubleSafe(act, "decoupling", Double.NaN);
+            if (!Double.isNaN(decoup) && Math.abs(decoup) < 100.0) {
+                metaBits.add(String.format(Locale.US, "Aerobic Decoupling: %.1f%%", decoup));
+            }
+            double gapMs = optDoubleSafe(act, "gap", 0.0);
+            if (gapMs > 0.5 && gapMs < 10.0) {
+                double gapSecPerUnit = splitLenM / gapMs;
+                metaBits.add("GAP: " + FormatUtils.formatPace(gapSecPerUnit, useMiles));
+            }
+            double stride = optDoubleSafe(act, "average_stride", 0.0);
+            if (stride > 0.3 && stride < 3.0) {
+                metaBits.add(String.format(Locale.US, "Avg Stride: %.2f m", stride));
+            }
+            double intensity = optDoubleSafe(act, "icu_intensity", 0.0);
+            if (intensity > 0.0) {
+                metaBits.add(String.format(Locale.US, "Intensity: %.0f%%", intensity));
+            }
+            double trimp = optDoubleSafe(act, "trimp", 0.0);
+            if (trimp > 0.0) {
+                metaBits.add(String.format(Locale.US, "TRIMP: %.0f", trimp));
+            }
+            double cals = optDoubleSafe(act, "calories", 0.0);
+            if (cals > 0.0) {
+                metaBits.add(String.format(Locale.US, "Calories: %.0f kcal", cals));
+            }
+            double ctl = optDoubleSafe(act, "icu_ctl", 0.0);
+            double atl = optDoubleSafe(act, "icu_atl", 0.0);
+            if (ctl > 0.0 || atl > 0.0) {
+                metaBits.add(String.format(Locale.US, "Fitness(CTL) %.0f / Fatigue(ATL) %.0f / Form %+.0f", ctl, atl, ctl - atl));
+            }
+            if (!metaBits.isEmpty()) {
+                out.append("Advanced Metrics: ").append(String.join(" | ", metaBits)).append("\n");
+            }
+
+            String desc = act.optString("description", "").trim();
+            if (!desc.isEmpty()) {
+                out.append("Run Notes: ").append(desc.replace("\n", " ")).append("\n");
+            }
+
+            // HR Zone time distribution
+            JSONArray hrZones = act.optJSONArray("icu_hr_zone_times");
+            if (hrZones != null && hrZones.length() > 0) {
+                long totalZoneSec = 0;
+                for (int i = 0; i < hrZones.length(); i++) {
+                    totalZoneSec += Math.max(0, hrZones.optLong(i, 0));
+                }
+                if (totalZoneSec > 30) {
+                    List<String> zParts = new ArrayList<>();
+                    for (int i = 0; i < hrZones.length(); i++) {
+                        long sec = Math.max(0, hrZones.optLong(i, 0));
+                        if (sec >= 15) {
+                            int pct = (int) Math.round((sec * 100.0) / totalZoneSec);
+                            zParts.add(String.format(Locale.US, "Z%d %s (%d%%)", i + 1, FormatUtils.formatDuration(sec), pct));
+                        }
+                    }
+                    if (!zParts.isEmpty()) {
+                        out.append("HR Zones: ").append(String.join(" | ", zParts)).append("\n");
+                    }
+                }
+            }
+
+            // Structured laps / work intervals detected by Garmin/Intervals
+            JSONArray intervals = act.optJSONArray("icu_intervals");
+            if (intervals != null && intervals.length() > 1) {
+                int maxInt = Math.min(intervals.length(), 20);
+                out.append("Detected Laps / Intervals (").append(intervals.length()).append("):\n");
+                for (int i = 0; i < maxInt; i++) {
+                    JSONObject iv = intervals.optJSONObject(i);
+                    if (iv == null) continue;
+                    String ivType = iv.optString("type", "LAP");
+                    String label = iv.optString("label", "").trim();
+                    double distM = optDoubleSafe(iv, "distance", 0.0);
+                    int durSec = optIntSafe(iv, "moving_time", optIntSafe(iv, "elapsed_time", 0));
+                    double avgHr = optDoubleSafe(iv, "average_heartrate", 0.0);
+                    double maxHr = optDoubleSafe(iv, "max_heartrate", 0.0);
+                    double cad = optDoubleSafe(iv, "average_cadence", 0.0);
+                    if (cad > 0 && cad < 120) cad *= 2.0;
+                    if (distM <= 20 && durSec <= 10) continue;
+                    double paceSec = distM > 20 ? (durSec / (distM / splitLenM)) : 0.0;
+                    String nameTag = label.isEmpty() ? ivType : (label + " [" + ivType + "]");
+                    out.append(String.format(
+                            Locale.US,
+                            "  - %s: %s in %s (%s)%s%s\n",
+                            nameTag,
+                            FormatUtils.formatDistance(distM, useMiles),
+                            FormatUtils.formatDuration(durSec),
+                            FormatUtils.formatPace(paceSec, useMiles),
+                            avgHr > 40 ? String.format(Locale.US, ", HR %.0f (max %.0f)", avgHr, maxHr) : "",
+                            cad > 100 ? String.format(Locale.US, ", %.0f spm", cad) : ""
+                    ));
+                }
+            }
+
+            // 2) Time-series streams -> exact per-km / per-mile splits + 1st vs 2nd half drift
+            try {
+                String streamBody = getWithBasicAuth(
+                        API_ROOT + "/activity/" + realId + "/streams.json?types=time,distance,heartrate,altitude,cadence",
+                        apiKey
+                );
+                String splitsBlock = buildSplitsFromStreamsJson(streamBody, useMiles, unit, splitLenM);
+                if (!splitsBlock.isEmpty()) {
+                    out.append(splitsBlock);
+                }
+            } catch (Exception ignored) {
+                // Streams optional; activity summary + intervals already captured
+            }
+
+            return out.toString().trim();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private static String resolveIntervalsActivityId(String apiKey, RunActivity run) {
+        LocalDate d = run.getLocalDate();
+        try {
+            String url = BASE_URL + "/activities?oldest=" + d.minusDays(1) + "&newest=" + d.plusDays(1);
+            String body = getWithBasicAuth(url, apiKey);
+            JSONArray arr = new JSONArray(body);
+            String bestId = null;
+            double bestDistDiff = Double.MAX_VALUE;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item == null) continue;
+                String rawId = item.optString("id", "").trim();
+                if (rawId.isEmpty()) continue;
+                double dist = optDoubleSafe(item, "distance", 0.0);
+                String startLocal = item.optString("start_date_local", "");
+                if (toPositiveLongId(rawId, startLocal, dist) == run.id) {
+                    return rawId;
+                }
+                if (isRunningType(item.optString("type", ""))) {
+                    double diff = Math.abs(dist - run.distanceMeters);
+                    if (diff < bestDistDiff) {
+                        bestDistDiff = diff;
+                        bestId = rawId;
+                    }
+                }
+            }
+            if (bestId != null && bestDistDiff <= Math.max(250.0, run.distanceMeters * 0.05)) {
+                return bestId;
+            }
+        } catch (Exception ignored) {
+        }
+        return run.id > 0 ? ("i" + run.id) : null;
+    }
+
+    private static String buildSplitsFromStreamsJson(String rawJson, boolean useMiles, String unit, double splitLenM) {
+        if (rawJson == null || rawJson.trim().isEmpty()) return "";
+        double[] time = null;
+        double[] dist = null;
+        double[] hr = null;
+        double[] alt = null;
+        double[] cad = null;
+
+        try {
+            String trimmed = rawJson.trim();
+            if (trimmed.startsWith("[")) {
+                JSONArray arr = new JSONArray(trimmed);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject s = arr.optJSONObject(i);
+                    if (s == null) continue;
+                    String type = s.optString("type", "");
+                    JSONArray data = s.optJSONArray("data");
+                    if (data == null) continue;
+                    if ("time".equals(type)) time = toDoubleArray(data);
+                    else if ("distance".equals(type)) dist = toDoubleArray(data);
+                    else if ("heartrate".equals(type)) hr = toDoubleArray(data);
+                    else if ("altitude".equals(type) || "fixed_altitude".equals(type)) {
+                        if (alt == null) alt = toDoubleArray(data);
+                    } else if ("cadence".equals(type)) cad = toDoubleArray(data);
+                }
+            } else if (trimmed.startsWith("{")) {
+                JSONObject obj = new JSONObject(trimmed);
+                time = toDoubleArray(obj.optJSONArray("time"));
+                dist = toDoubleArray(obj.optJSONArray("distance"));
+                hr = toDoubleArray(obj.optJSONArray("heartrate"));
+                alt = toDoubleArray(obj.optJSONArray("altitude"));
+                cad = toDoubleArray(obj.optJSONArray("cadence"));
+            }
+        } catch (Exception e) {
+            return "";
+        }
+
+        if (time == null || dist == null || time.length < 10 || dist.length != time.length) {
+            return "";
+        }
+
+        double totalDist = dist[dist.length - 1];
+        if (totalDist < splitLenM * 0.5) return "";
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Per-").append(unit.toUpperCase(Locale.US)).append(" Splits:\n");
+
+        int splitNum = 1;
+        int startIdx = 0;
+        double targetDist = splitLenM;
+
+        double fastestPace = Double.MAX_VALUE;
+        int fastestSplit = -1;
+        double slowestPace = 0.0;
+        int slowestSplit = -1;
+
+        for (int i = 1; i < dist.length; i++) {
+            boolean reached = dist[i] >= targetDist;
+            boolean isEnd = (i == dist.length - 1);
+            if (!reached && !isEnd) continue;
+
+            double segDist = dist[i] - dist[startIdx];
+            double segTime = time[i] - time[startIdx];
+            if (segDist >= 120.0 && segTime >= 15.0) {
+                double paceSec = segTime / (segDist / splitLenM);
+                double hrSum = 0.0, hrMax = 0.0;
+                int hrCount = 0;
+                double cadSum = 0.0;
+                int cadCount = 0;
+                double gain = 0.0, loss = 0.0;
+
+                for (int k = startIdx; k <= i; k++) {
+                    if (hr != null && k < hr.length && hr[k] > 40.0) {
+                        hrSum += hr[k];
+                        if (hr[k] > hrMax) hrMax = hr[k];
+                        hrCount++;
+                    }
+                    if (cad != null && k < cad.length && cad[k] > 30.0) {
+                        double spm = cad[k] < 120.0 ? cad[k] * 2.0 : cad[k];
+                        cadSum += spm;
+                        cadCount++;
+                    }
+                    if (alt != null && k > startIdx && k < alt.length
+                            && !Double.isNaN(alt[k]) && !Double.isNaN(alt[k - 1])) {
+                        double diff = alt[k] - alt[k - 1];
+                        if (diff > 0.4) gain += diff;
+                        else if (diff < -0.4) loss += (-diff);
+                    }
+                }
+
+                boolean isFullSplit = segDist >= splitLenM * 0.90;
+                if (isFullSplit) {
+                    if (paceSec < fastestPace) { fastestPace = paceSec; fastestSplit = splitNum; }
+                    if (paceSec > slowestPace) { slowestPace = paceSec; slowestSplit = splitNum; }
+                }
+
+                String label = isFullSplit
+                        ? (unit.toUpperCase(Locale.US) + " " + splitNum)
+                        : String.format(Locale.US, "Final %.2f %s", segDist / splitLenM, unit);
+                sb.append("  ").append(label).append(": ").append(FormatUtils.formatPace(paceSec, useMiles));
+                if (hrCount > 0) {
+                    sb.append(String.format(Locale.US, " | HR %.0f (max %.0f)", hrSum / hrCount, hrMax));
+                }
+                if (cadCount > 0) {
+                    sb.append(String.format(Locale.US, " | %.0f spm", cadSum / cadCount));
+                }
+                if (alt != null && (gain >= 2.0 || loss >= 2.0)) {
+                    sb.append(String.format(Locale.US, " | Elev +%.0fm/-%.0fm", gain, loss));
+                }
+                sb.append("\n");
+
+                splitNum++;
+                startIdx = i;
+                targetDist += splitLenM;
+                if (splitNum > 45) break; // Keep ultra-marathons compact
+            }
+        }
+
+        // First Half vs Second Half pacing & cardiac drift
+        double halfDist = totalDist / 2.0;
+        int midIdx = -1;
+        for (int i = 1; i < dist.length - 1; i++) {
+            if (dist[i] >= halfDist) {
+                midIdx = i;
+                break;
+            }
+        }
+        if (midIdx > 5 && midIdx < dist.length - 5) {
+            double d1 = dist[midIdx] - dist[0];
+            double t1 = time[midIdx] - time[0];
+            double d2 = dist[dist.length - 1] - dist[midIdx];
+            double t2 = time[time.length - 1] - time[midIdx];
+            if (d1 > 200 && d2 > 200 && t1 > 30 && t2 > 30) {
+                double p1 = t1 / (d1 / splitLenM);
+                double p2 = t2 / (d2 / splitLenM);
+                double hr1 = avgStreamSlice(hr, 0, midIdx, 40.0);
+                double hr2 = avgStreamSlice(hr, midIdx, dist.length - 1, 40.0);
+                double paceDelta = p2 - p1;
+                String splitStyle = paceDelta < -3.0 ? "Negative split"
+                        : (paceDelta > 3.0 ? "Positive split (slowed)" : "Even pacing");
+                sb.append(String.format(
+                        Locale.US,
+                        "Half-by-Half: 1st Half %s%s vs 2nd Half %s%s (%s",
+                        FormatUtils.formatPace(p1, useMiles),
+                        hr1 > 40 ? String.format(Locale.US, " @ %.0f bpm", hr1) : "",
+                        FormatUtils.formatPace(p2, useMiles),
+                        hr2 > 40 ? String.format(Locale.US, " @ %.0f bpm", hr2) : "",
+                        splitStyle
+                ));
+                if (hr1 > 40 && hr2 > 40) {
+                    double hrDiff = hr2 - hr1;
+                    double hrPct = (hrDiff / hr1) * 100.0;
+                    sb.append(String.format(Locale.US, ", HR drift %+.0f bpm / %+.1f%%", hrDiff, hrPct));
+                }
+                sb.append(")\n");
+            }
+        }
+
+        if (fastestSplit > 0 && slowestSplit > 0 && fastestSplit != slowestSplit) {
+            sb.append(String.format(
+                    Locale.US,
+                    "Split Range: Fastest %s %d (%s) | Slowest %s %d (%s)\n",
+                    unit.toUpperCase(Locale.US), fastestSplit, FormatUtils.formatPace(fastestPace, useMiles),
+                    unit.toUpperCase(Locale.US), slowestSplit, FormatUtils.formatPace(slowestPace, useMiles)
+            ));
+        }
+
+        return sb.toString();
+    }
+
+    private static double[] toDoubleArray(JSONArray arr) {
+        if (arr == null) return null;
+        double[] out = new double[arr.length()];
+        for (int i = 0; i < arr.length(); i++) {
+            out[i] = arr.isNull(i) ? Double.NaN : arr.optDouble(i, Double.NaN);
+        }
+        return out;
+    }
+
+    private static double avgStreamSlice(double[] arr, int from, int to, double minValid) {
+        if (arr == null) return 0.0;
+        double sum = 0.0;
+        int n = 0;
+        int end = Math.min(to, arr.length - 1);
+        for (int i = Math.max(0, from); i <= end; i++) {
+            if (!Double.isNaN(arr[i]) && arr[i] > minValid) {
+                sum += arr[i];
+                n++;
+            }
+        }
+        return n > 0 ? (sum / n) : 0.0;
     }
 }

@@ -1012,6 +1012,66 @@ public class StatsCalculator {
             }
         }
 
+        // Day-by-day recent Garmin wellness (last 14 days)
+        if (wellness != null && !wellness.isEmpty()) {
+            int wLimit = Math.min(14, wellness.size());
+            sb.append("\n=== RECENT 14 DAYS DAILY GARMIN RECOVERY ===\n");
+            for (int i = 0; i < wLimit; i++) {
+                WellnessEntry w = wellness.get(i);
+                List<String> bits = new ArrayList<>();
+                if (w.sleepSecs > 3600) {
+                    int h = w.sleepSecs / 3600;
+                    int m = (w.sleepSecs % 3600) / 60;
+                    bits.add(String.format(Locale.US, "Sleep %dh%02dm%s", h, m,
+                            w.sleepScore > 0 ? String.format(Locale.US, " (score %.0f)", w.sleepScore) : ""));
+                } else if (w.sleepScore > 0) {
+                    bits.add(String.format(Locale.US, "Sleep score %.0f", w.sleepScore));
+                }
+                if (w.hrv > 0) bits.add(String.format(Locale.US, "HRV %.0f ms", w.hrv));
+                if (w.restingHr > 25) bits.add(String.format(Locale.US, "RHR %.0f", w.restingHr));
+                if (w.vo2max > 15) bits.add(String.format(Locale.US, "VO2 %.1f", w.vo2max));
+                if (w.weight > 20) bits.add(String.format(Locale.US, "Wt %.1fkg", w.weight));
+                if (!bits.isEmpty()) {
+                    sb.append(w.date).append(": ").append(String.join(" | ", bits)).append("\n");
+                }
+            }
+        }
+
+        // Week-by-week training log (last 12 weeks)
+        LocalDate today = LocalDate.now();
+        LocalDate thisMon = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        sb.append("\n=== LAST 12 WEEKS WEEKLY TRAINING LOG ===\n");
+        for (int w = 0; w < 12; w++) {
+            LocalDate wkStart = thisMon.minusWeeks(w);
+            LocalDate wkEnd = wkStart.plusDays(6);
+            List<RunActivity> wkRuns = new ArrayList<>();
+            double wkLoad = 0.0;
+            for (RunActivity r : allRuns) {
+                LocalDate d = r.getLocalDate();
+                if (!d.isBefore(wkStart) && !d.isAfter(wkEnd)) {
+                    wkRuns.add(r);
+                    wkLoad += r.sufferScore;
+                }
+            }
+            if (wkRuns.isEmpty()) {
+                sb.append(wkStart).append(": 0 runs (Rest week)\n");
+            } else {
+                SummaryStats wsWk = computeSummary(wkRuns);
+                sb.append(String.format(
+                        Locale.US,
+                        "%s: %d runs | %s | Time %s | Avg %s | HR %s | Elev +%s%s\n",
+                        wkStart,
+                        wsWk.runCount,
+                        FormatUtils.formatDistance(wsWk.totalDistanceMeters, useMiles),
+                        FormatUtils.formatDuration(wsWk.totalMovingSeconds),
+                        FormatUtils.formatPace(wsWk.getAvgPaceSeconds(useMiles), useMiles),
+                        wsWk.hrRunCount > 0 ? FormatUtils.formatHr(wsWk.avgHr) : "N/A",
+                        FormatUtils.formatElevation(wsWk.totalElevationMeters, useMiles),
+                        wkLoad > 0 ? String.format(Locale.US, " | Load %.0f", wkLoad) : ""
+                ));
+            }
+        }
+
         sb.append("\n=== YEARLY BREAKDOWN ===\n");
         Map<Integer, List<RunActivity>> byYear = new TreeMap<>();
         for (RunActivity r : allRuns) {
@@ -1062,27 +1122,176 @@ public class StatsCalculator {
             }
         }
 
-        sb.append("\n=== MOST RECENT 15 RUNS ===\n");
-        int limit = Math.min(15, allRuns.size());
+        sb.append("\n=== MOST RECENT 35 RUNS (FULL DETAILS) ===\n");
+        int limit = Math.min(35, allRuns.size());
         for (int i = 0; i < limit; i++) {
             RunActivity r = allRuns.get(i);
-            String weatherPart = "";
-            if (r.hasWeather()) {
-                weatherPart = " | Weather: " + FormatUtils.formatTemp(r.tempC, useMiles);
-                if (r.windKmh >= 0) weatherPart += ", wind " + FormatUtils.formatWind(r.windKmh, useMiles);
-                if (r.humidityPct >= 0) weatherPart += String.format(Locale.US, ", %.0f%% RH", r.humidityPct);
-                if (r.precipMm >= 0.3) weatherPart += String.format(Locale.US, ", %.1fmm rain", r.precipMm);
-            }
-            sb.append(String.format(Locale.US, "%s | %s | %s | %s | HR: %s | Eff: %.2f m/beat%s\n",
-                    r.getLocalDate(),
-                    r.name,
-                    FormatUtils.formatDistance(r.distanceMeters, useMiles),
-                    FormatUtils.formatPace(r.getPaceSeconds(useMiles), useMiles),
-                    r.averageHeartrate > 40 ? FormatUtils.formatHr(r.averageHeartrate) : "N/A",
-                    r.getAerobicEfficiency(),
-                    weatherPart));
+            sb.append(formatDetailedRunLine(r, useMiles)).append("\n");
         }
 
+        return sb.toString();
+    }
+
+    private static String formatDetailedRunLine(RunActivity r, boolean useMiles) {
+        StringBuilder line = new StringBuilder();
+        line.append(r.getLocalDate())
+                .append(" | ").append(r.name)
+                .append(" | ").append(FormatUtils.formatDistance(r.distanceMeters, useMiles))
+                .append(" | ").append(FormatUtils.formatDuration(r.movingTimeSeconds))
+                .append(" | ").append(FormatUtils.formatPace(r.getPaceSeconds(useMiles), useMiles));
+        if (r.elapsedTimeSeconds > r.movingTimeSeconds + 30) {
+            line.append(" (elapsed ").append(FormatUtils.formatDuration(r.elapsedTimeSeconds)).append(")");
+        }
+        if (r.averageHeartrate > 40) {
+            line.append(" | HR ").append(FormatUtils.formatHr(r.averageHeartrate));
+            if (r.maxHeartrate > 40) {
+                line.append(String.format(Locale.US, " (max %.0f)", r.maxHeartrate));
+            }
+        }
+        if (r.getStepsPerMinute() > 0) {
+            line.append(String.format(Locale.US, " | %.0f spm", r.getStepsPerMinute()));
+        }
+        if (r.elevationGainMeters >= 1.0) {
+            line.append(" | Elev +").append(FormatUtils.formatElevation(r.elevationGainMeters, useMiles));
+        }
+        if (r.sufferScore > 0) {
+            line.append(String.format(Locale.US, " | Load %.0f", r.sufferScore));
+        }
+        if (r.getAerobicEfficiency() > 0) {
+            line.append(String.format(Locale.US, " | Eff %.2f", r.getAerobicEfficiency()));
+        }
+        if (r.hasWeather()) {
+            line.append(" | Wx: ").append(FormatUtils.formatTemp(r.tempC, useMiles));
+            if (r.windKmh >= 0) line.append(", ").append(FormatUtils.formatWind(r.windKmh, useMiles));
+            if (r.humidityPct >= 0) line.append(String.format(Locale.US, ", %.0f%% RH", r.humidityPct));
+            if (r.precipMm >= 0.3) line.append(String.format(Locale.US, ", %.1fmm rain", r.precipMm));
+        }
+        return line.toString();
+    }
+
+    /**
+     * Builds a comprehensive single-run deep-dive prompt for Gemini Pro including
+     * full run metrics, live Garmin/Intervals splits + HR zones + decoupling,
+     * morning recovery metrics on run day, and surrounding training load.
+     */
+    public static String buildSingleRunCoachPrompt(
+            RunActivity run,
+            String deepTelemetry,
+            List<RunActivity> allRuns,
+            List<WellnessEntry> wellness,
+            PrefsManager prefs
+    ) {
+        boolean useMiles = prefs != null && prefs.useMiles();
+        String unit = useMiles ? "mi" : "km";
+        double maxHr = resolveEffectiveMaxHr(prefs, allRuns);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("You are an elite, evidence-based running coach. Perform a deep, specific analysis of this exact Garmin run using the full telemetry, splits, HR zones, weather, and recovery context below. Use ")
+                .append(unit).append(" and min/").append(unit).append(".\n\n");
+
+        if (prefs != null) {
+            sb.append("=== ATHLETE PROFILE ===\n");
+            if (prefs.getProfileAge() > 0) sb.append("Age: ").append(prefs.getProfileAge()).append(" | ");
+            if (!prefs.getProfileSex().isEmpty()) sb.append("Sex: ").append(prefs.getProfileSex()).append(" | ");
+            sb.append(String.format(Locale.US, "Max HR: %.0f bpm\n", maxHr));
+            if (!prefs.getProfileGoal().isEmpty()) sb.append("Goal: ").append(prefs.getProfileGoal()).append("\n");
+            if (!prefs.getProfileNotes().isEmpty()) sb.append("Notes/Injuries: ").append(prefs.getProfileNotes()).append("\n");
+            sb.append("\n");
+        }
+
+        sb.append("=== TARGET RUN SUMMARY ===\n");
+        sb.append("Run: ").append(run.name).append(" (").append(run.sportType).append(")\n");
+        sb.append("Date: ").append(run.getLocalDate()).append(" (start hour ~")
+                .append(String.format(Locale.US, "%02d:00", run.getStartHourLocal())).append(")\n");
+        sb.append("Distance: ").append(FormatUtils.formatDistance(run.distanceMeters, useMiles))
+                .append(" | Avg Pace: ").append(FormatUtils.formatPace(run.getPaceSeconds(useMiles), useMiles)).append("\n");
+        sb.append("Moving Time: ").append(FormatUtils.formatDuration(run.movingTimeSeconds))
+                .append(" | Elapsed Time: ").append(FormatUtils.formatDuration(run.elapsedTimeSeconds));
+        int pauseSec = Math.max(0, run.elapsedTimeSeconds - run.movingTimeSeconds);
+        if (pauseSec >= 15) {
+            sb.append(" (Paused: ").append(FormatUtils.formatDuration(pauseSec)).append(")");
+        }
+        sb.append("\n");
+        if (run.averageHeartrate > 40) {
+            double avgPct = (run.averageHeartrate / maxHr) * 100.0;
+            sb.append(String.format(Locale.US, "Heart Rate: Avg %.0f bpm (%.0f%% Max HR)", run.averageHeartrate, avgPct));
+            if (run.maxHeartrate > 40) {
+                double peakPct = (run.maxHeartrate / maxHr) * 100.0;
+                sb.append(String.format(Locale.US, " | Max %.0f bpm (%.0f%% Max HR)", run.maxHeartrate, peakPct));
+            }
+            sb.append("\n");
+        }
+        sb.append("Elevation Gain: +").append(FormatUtils.formatElevation(run.elevationGainMeters, useMiles));
+        if (run.getStepsPerMinute() > 0) {
+            sb.append(String.format(Locale.US, " | Cadence: %.0f spm", run.getStepsPerMinute()));
+        }
+        if (run.getAerobicEfficiency() > 0) {
+            sb.append(String.format(Locale.US, " | Aerobic Efficiency: %.2f m/beat", run.getAerobicEfficiency()));
+        }
+        if (run.sufferScore > 0) {
+            sb.append(String.format(Locale.US, " | Training Load: %.0f", run.sufferScore));
+        }
+        sb.append("\n");
+
+        if (run.hasWeather()) {
+            sb.append("Weather: ").append(FormatUtils.formatTemp(run.tempC, useMiles));
+            if (run.feelsLikeC > -90.0) sb.append(" (Feels ").append(FormatUtils.formatTemp(run.feelsLikeC, useMiles)).append(")");
+            if (run.windKmh >= 0) sb.append(" | Wind ").append(FormatUtils.formatWind(run.windKmh, useMiles));
+            if (run.humidityPct >= 0) sb.append(String.format(Locale.US, " | Humidity %.0f%%", run.humidityPct));
+            if (run.precipMm >= 0) sb.append(String.format(Locale.US, " | Rain %.1f mm", run.precipMm));
+            sb.append("\n");
+        }
+
+        if (deepTelemetry != null && !deepTelemetry.trim().isEmpty()) {
+            sb.append("\n=== DEEP TELEMETRY (SPLITS, HR ZONES, DRIFT & LAPS) ===\n");
+            sb.append(deepTelemetry.trim()).append("\n");
+        }
+
+        // Morning recovery on the day of this run
+        if (wellness != null && !wellness.isEmpty()) {
+            String runDateStr = run.getLocalDate().toString();
+            for (WellnessEntry w : wellness) {
+                if (runDateStr.equals(w.date)) {
+                    sb.append("\n=== GARMIN MORNING RECOVERY ON RUN DAY (").append(runDateStr).append(") ===\n");
+                    if (w.sleepSecs > 3600) {
+                        sb.append(String.format(Locale.US, "Sleep: %dh %02dm", w.sleepSecs / 3600, (w.sleepSecs % 3600) / 60));
+                        if (w.sleepScore > 0) sb.append(String.format(Locale.US, " (Score %.0f/100)", w.sleepScore));
+                        sb.append("\n");
+                    }
+                    if (w.hrv > 0) sb.append(String.format(Locale.US, "Overnight HRV: %.0f ms\n", w.hrv));
+                    if (w.restingHr > 25) sb.append(String.format(Locale.US, "Resting HR: %.0f bpm\n", w.restingHr));
+                    if (w.vo2max > 15) sb.append(String.format(Locale.US, "VO2 Max: %.1f\n", w.vo2max));
+                    break;
+                }
+            }
+        }
+
+        // Surrounding training context (prior 5 runs + recent load)
+        if (allRuns != null && !allRuns.isEmpty()) {
+            TrainingInsights insights = computeInsights(allRuns);
+            sb.append("\n=== SURROUNDING TRAINING CONTEXT ===\n");
+            sb.append(String.format(Locale.US, "Recent 7d: %s | 28d Weekly Avg: %s | ACWR: %.2f\n",
+                    FormatUtils.formatDistance(insights.last7DaysMeters, useMiles),
+                    FormatUtils.formatDistance(insights.weeklyAvg28DaysMeters, useMiles),
+                    insights.acwr));
+            sb.append("5 Runs Leading Into This Run:\n");
+            int added = 0;
+            for (RunActivity other : allRuns) {
+                if (other.id == run.id) continue;
+                if (!other.getLocalDate().isAfter(run.getLocalDate())) {
+                    sb.append("  ").append(formatDetailedRunLine(other, useMiles)).append("\n");
+                    added++;
+                    if (added >= 5) break;
+                }
+            }
+        }
+
+        sb.append("\n=== MY QUESTION ===\n");
+        sb.append("Please break down this run in detail:\n");
+        sb.append("1. Pacing execution & split consistency (how well did I pace the halves, hills, and finish?)\n");
+        sb.append("2. Heart rate response, HR zone distribution, and cardiac drift / aerobic decoupling\n");
+        sb.append("3. Impact of weather, elevation, cadence, and my morning recovery on how this run felt\n");
+        sb.append("4. What this run says about my current fitness and what my next 1–2 runs should look like.");
         return sb.toString();
     }
 }

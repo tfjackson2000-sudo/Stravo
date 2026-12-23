@@ -1083,6 +1083,42 @@
       if (ws.avgSleepScore || ws.avgSleepHrs) lines.push(`Sleep: avg score ${Math.round(ws.avgSleepScore)}, avg ${ws.avgSleepHrs.toFixed(1)}h`);
     }
 
+    if (state.wellness.length) {
+      lines.push("\n=== RECENT 14 DAYS DAILY GARMIN RECOVERY ===");
+      for (const w of state.wellness.slice(0, 14)) {
+        const b = [];
+        if (w.sleepSecs > 3600) {
+          const h = Math.floor(w.sleepSecs / 3600);
+          const m = Math.floor((w.sleepSecs % 3600) / 60);
+          b.push(`Sleep ${h}h${String(m).padStart(2, "0")}m${w.sleepScore > 0 ? ` (score ${Math.round(w.sleepScore)})` : ""}`);
+        } else if (w.sleepScore > 0) b.push(`Sleep score ${Math.round(w.sleepScore)}`);
+        if (w.hrv > 0) b.push(`HRV ${Math.round(w.hrv)} ms`);
+        if (w.restingHr > 25) b.push(`RHR ${Math.round(w.restingHr)}`);
+        if (w.vo2max > 15) b.push(`VO2 ${w.vo2max.toFixed(1)}`);
+        if (w.weight > 20) b.push(`Wt ${w.weight.toFixed(1)}kg`);
+        if (b.length) lines.push(`${w.date}: ${b.join(" | ")}`);
+      }
+    }
+
+    lines.push("\n=== LAST 12 WEEKS WEEKLY TRAINING LOG ===");
+    const nowD = new Date();
+    const dayIdx = (nowD.getDay() + 6) % 7;
+    const thisMon = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - dayIdx);
+    for (let w = 0; w < 12; w++) {
+      const wsDate = new Date(thisMon.getFullYear(), thisMon.getMonth(), thisMon.getDate() - w * 7);
+      const weDate = new Date(wsDate.getFullYear(), wsDate.getMonth(), wsDate.getDate() + 6);
+      const wsYmd = `${wsDate.getFullYear()}-${String(wsDate.getMonth() + 1).padStart(2, "0")}-${String(wsDate.getDate()).padStart(2, "0")}`;
+      const weYmd = `${weDate.getFullYear()}-${String(weDate.getMonth() + 1).padStart(2, "0")}-${String(weDate.getDate()).padStart(2, "0")}`;
+      const wkRuns = state.runs.filter((r) => r.date >= wsYmd && r.date <= weYmd);
+      if (!wkRuns.length) {
+        lines.push(`${wsYmd}: 0 runs (Rest week)`);
+      } else {
+        const s = computeSummary(wkRuns);
+        const ld = wkRuns.reduce((a, r) => a + (r.load || 0), 0);
+        lines.push(`${wsYmd}: ${s.count} runs | ${fmtDistance(s.dist)} | Time ${fmtDuration(s.time)} | Avg ${fmtPace(s.avgPaceSec)} | HR ${fmtHr(s.avgHr)} | Elev +${fmtElevation(s.elev)}${ld > 0 ? ` | Load ${Math.round(ld)}` : ""}`);
+      }
+    }
+
     lines.push("\n=== YEARLY BREAKDOWN ===");
     const byYear = new Map();
     for (const r of state.runs) {
@@ -1110,18 +1146,180 @@
       }
     }
 
-    lines.push("\n=== RECENT 15 RUNS ===");
-    for (const r of state.runs.slice(0, 15)) {
-      let wx = "";
-      if (hasWeather(r)) {
-        wx = ` | Weather: ${fmtTemp(r.tempC)}`;
-        if (r.windKmh >= 0) wx += `, wind ${fmtWind(r.windKmh)}`;
-        if (r.humidityPct >= 0) wx += `, ${Math.round(r.humidityPct)}% RH`;
-        if (r.precipMm >= 0.3) wx += `, ${r.precipMm.toFixed(1)}mm rain`;
-      }
-      lines.push(`${r.date} | ${r.name} | ${fmtDistance(r.distance)} | ${fmtPace(runPaceSec(r))} | HR: ${fmtHr(r.avgHr)} | Eff: ${runEfficiency(r).toFixed(2)} m/beat${wx}`);
+    lines.push("\n=== MOST RECENT 35 RUNS (FULL DETAILS) ===");
+    for (const r of state.runs.slice(0, 35)) {
+      lines.push(formatDetailedRunLine(r));
     }
     return lines.join("\n");
+  }
+
+  function formatDetailedRunLine(r) {
+    const spm = r.avgCadence > 0 ? (r.avgCadence < 120 ? r.avgCadence * 2 : r.avgCadence) : 0;
+    const parts = [
+      r.date,
+      r.name,
+      fmtDistance(r.distance),
+      fmtDuration(r.movingTime) + (r.elapsedTime > r.movingTime + 30 ? ` (elapsed ${fmtDuration(r.elapsedTime)})` : ""),
+      fmtPace(runPaceSec(r))
+    ];
+    if (r.avgHr > 40) parts.push(`HR ${Math.round(r.avgHr)}${r.maxHr > 40 ? ` (max ${Math.round(r.maxHr)})` : ""}`);
+    if (spm > 0) parts.push(`${Math.round(spm)} spm`);
+    if (r.elevation >= 1) parts.push(`Elev +${fmtElevation(r.elevation)}`);
+    if (r.load > 0) parts.push(`Load ${Math.round(r.load)}`);
+    const eff = runEfficiency(r);
+    if (eff > 0) parts.push(`Eff ${eff.toFixed(2)}`);
+    if (hasWeather(r)) {
+      let wx = `Wx: ${fmtTemp(r.tempC)}`;
+      if (r.windKmh >= 0) wx += `, ${fmtWind(r.windKmh)}`;
+      if (r.humidityPct >= 0) wx += `, ${Math.round(r.humidityPct)}% RH`;
+      if (r.precipMm >= 0.3) wx += `, ${r.precipMm.toFixed(1)}mm rain`;
+      parts.push(wx);
+    }
+    return parts.join(" | ");
+  }
+
+  async function fetchActivityDeepSummaryWeb(run) {
+    const key = (state.prefs.intervalsKey || "").trim();
+    if (!key || !run || String(run.id).startsWith("csv_")) return "";
+    const headers = { Authorization: `Basic ${btoa("API_KEY:" + key)}`, Accept: "application/json" };
+    const splitLenM = state.prefs.useMiles ? METERS_PER_MILE : METERS_PER_KM;
+    const u = unitLabel();
+    try {
+      const actResp = await fetch(`https://intervals.icu/api/v1/activity/${encodeURIComponent(run.id)}?intervals=true`, { headers });
+      if (!actResp.ok) return "";
+      const act = await actResp.json();
+      const lines = [];
+      const meta = [];
+      if (typeof act.decoupling === "number" && isFinite(act.decoupling)) meta.push(`Aerobic Decoupling: ${act.decoupling.toFixed(1)}%`);
+      if (act.gap > 0.5 && act.gap < 10) meta.push(`GAP: ${fmtPace(splitLenM / act.gap)}`);
+      if (act.average_stride > 0.3 && act.average_stride < 3) meta.push(`Avg Stride: ${act.average_stride.toFixed(2)} m`);
+      if (act.icu_intensity > 0) meta.push(`Intensity: ${Math.round(act.icu_intensity)}%`);
+      if (act.trimp > 0) meta.push(`TRIMP: ${Math.round(act.trimp)}`);
+      if (act.calories > 0) meta.push(`Calories: ${Math.round(act.calories)} kcal`);
+      if (act.icu_ctl > 0 || act.icu_atl > 0) meta.push(`Fitness(CTL) ${Math.round(act.icu_ctl || 0)} / Fatigue(ATL) ${Math.round(act.icu_atl || 0)} / Form ${Math.round((act.icu_ctl || 0) - (act.icu_atl || 0))}`);
+      if (meta.length) lines.push(`Advanced Metrics: ${meta.join(" | ")}`);
+      if (act.description) lines.push(`Run Notes: ${String(act.description).replace(/\s+/g, " ").trim()}`);
+
+      if (Array.isArray(act.icu_hr_zone_times)) {
+        const tot = act.icu_hr_zone_times.reduce((a, v) => a + Math.max(0, Number(v) || 0), 0);
+        if (tot > 30) {
+          const z = [];
+          act.icu_hr_zone_times.forEach((sec, idx) => {
+            if (sec >= 15) z.push(`Z${idx + 1} ${fmtDuration(sec)} (${Math.round((sec * 100) / tot)}%)`);
+          });
+          if (z.length) lines.push(`HR Zones: ${z.join(" | ")}`);
+        }
+      }
+
+      if (Array.isArray(act.icu_intervals) && act.icu_intervals.length > 1) {
+        lines.push(`Detected Laps / Intervals (${act.icu_intervals.length}):`);
+        for (const iv of act.icu_intervals.slice(0, 20)) {
+          const dm = Number(iv.distance) || 0;
+          const ds = Number(iv.moving_time || iv.elapsed_time) || 0;
+          if (dm <= 20 && ds <= 10) continue;
+          const p = dm > 20 ? fmtPace(ds / (dm / splitLenM)) : "--:--";
+          const hr = iv.average_heartrate > 40 ? `, HR ${Math.round(iv.average_heartrate)} (max ${Math.round(iv.max_heartrate || 0)})` : "";
+          let cad = Number(iv.average_cadence) || 0;
+          if (cad > 0 && cad < 120) cad *= 2;
+          const tag = iv.label ? `${iv.label} [${iv.type || "LAP"}]` : (iv.type || "LAP");
+          lines.push(`  - ${tag}: ${fmtDistance(dm)} in ${fmtDuration(ds)} (${p})${hr}${cad > 100 ? `, ${Math.round(cad)} spm` : ""}`);
+        }
+      }
+
+      try {
+        const stResp = await fetch(`https://intervals.icu/api/v1/activity/${encodeURIComponent(run.id)}/streams.json?types=time,distance,heartrate,altitude,cadence`, { headers });
+        if (stResp.ok) {
+          const stRaw = await stResp.json();
+          const map = {};
+          if (Array.isArray(stRaw)) stRaw.forEach((s) => { if (s?.type && Array.isArray(s.data)) map[s.type] = s.data; });
+          else if (stRaw && typeof stRaw === "object") Object.assign(map, stRaw);
+          const time = map.time, dist = map.distance, hr = map.heartrate, alt = map.altitude || map.fixed_altitude, cad = map.cadence;
+          if (Array.isArray(time) && Array.isArray(dist) && time.length >= 10 && dist.length === time.length) {
+            lines.push(`Per-${u.toUpperCase()} Splits:`);
+            let sNum = 1, sIdx = 0, target = splitLenM;
+            for (let i = 1; i < dist.length; i++) {
+              const reached = dist[i] >= target;
+              const isEnd = i === dist.length - 1;
+              if (!reached && !isEnd) continue;
+              const segD = dist[i] - dist[sIdx], segT = time[i] - time[sIdx];
+              if (segD >= 120 && segT >= 15) {
+                const pSec = segT / (segD / splitLenM);
+                let hrSum = 0, hrN = 0, hrMax = 0, cSum = 0, cN = 0, gain = 0, loss = 0;
+                for (let k = sIdx; k <= i; k++) {
+                  if (hr && hr[k] > 40) { hrSum += hr[k]; hrN++; if (hr[k] > hrMax) hrMax = hr[k]; }
+                  if (cad && cad[k] > 30) { cSum += cad[k] < 120 ? cad[k] * 2 : cad[k]; cN++; }
+                  if (alt && k > sIdx && alt[k] != null && alt[k - 1] != null) {
+                    const df = alt[k] - alt[k - 1];
+                    if (df > 0.4) gain += df; else if (df < -0.4) loss += -df;
+                  }
+                }
+                const full = segD >= splitLenM * 0.9;
+                const lbl = full ? `${u.toUpperCase()} ${sNum}` : `Final ${(segD / splitLenM).toFixed(2)} ${u}`;
+                let row = `  ${lbl}: ${fmtPace(pSec)}`;
+                if (hrN) row += ` | HR ${Math.round(hrSum / hrN)} (max ${Math.round(hrMax)})`;
+                if (cN) row += ` | ${Math.round(cSum / cN)} spm`;
+                if (alt && (gain >= 2 || loss >= 2)) row += ` | Elev +${Math.round(gain)}m/-${Math.round(loss)}m`;
+                lines.push(row);
+                sNum++; sIdx = i; target += splitLenM;
+                if (sNum > 45) break;
+              }
+            }
+            const mid = dist.findIndex((d) => d >= dist[dist.length - 1] / 2);
+            if (mid > 5 && mid < dist.length - 5) {
+              const p1 = (time[mid] - time[0]) / ((dist[mid] - dist[0]) / splitLenM);
+              const p2 = (time[time.length - 1] - time[mid]) / ((dist[dist.length - 1] - dist[mid]) / splitLenM);
+              const avgSlice = (arr, a, b) => {
+                if (!arr) return 0;
+                let s = 0, n = 0;
+                for (let k = a; k <= b; k++) if (arr[k] > 40) { s += arr[k]; n++; }
+                return n ? s / n : 0;
+              };
+              const hr1 = avgSlice(hr, 0, mid), hr2 = avgSlice(hr, mid, dist.length - 1);
+              const drift = hr1 > 40 && hr2 > 40 ? `, HR drift ${hr2 - hr1 >= 0 ? "+" : ""}${Math.round(hr2 - hr1)} bpm (${(((hr2 - hr1) / hr1) * 100).toFixed(1)}%)` : "";
+              lines.push(`Half-by-Half: 1st Half ${fmtPace(p1)}${hr1 > 40 ? ` @ ${Math.round(hr1)} bpm` : ""} vs 2nd Half ${fmtPace(p2)}${hr2 > 40 ? ` @ ${Math.round(hr2)} bpm` : ""}${drift}`);
+            }
+          }
+        }
+      } catch {}
+      return lines.join("\n");
+    } catch {
+      return "";
+    }
+  }
+
+  async function analyzeRunInGeminiProWeb(run) {
+    if (!run) return;
+    toast("Pulling splits, HR zones & cardiac drift...");
+    const deep = await fetchActivityDeepSummaryWeb(run);
+    const u = unitLabel();
+    const maxHr = resolveEffectiveMaxHr(state.runs);
+    const spm = run.avgCadence > 0 ? (run.avgCadence < 120 ? run.avgCadence * 2 : run.avgCadence) : 0;
+    const lines = [
+      `You are an elite, evidence-based running coach. Perform a deep, specific analysis of this exact Garmin run using the telemetry, splits, HR zones, weather, and recovery below. Use ${u} and min/${u}.`,
+      "",
+      "=== TARGET RUN SUMMARY ===",
+      `Run: ${run.name} (${run.sportType}) | Date: ${run.date}`,
+      `Distance: ${fmtDistance(run.distance)} | Avg Pace: ${fmtPace(runPaceSec(run))} | Moving: ${fmtDuration(run.movingTime)} | Elapsed: ${fmtDuration(run.elapsedTime)}`,
+      `Heart Rate: Avg ${fmtHr(run.avgHr)}${run.avgHr > 40 ? ` (${Math.round((run.avgHr / maxHr) * 100)}% Max HR)` : ""} | Max ${fmtHr(run.maxHr)} | Max HR ref: ${Math.round(maxHr)} bpm`,
+      `Elevation: +${fmtElevation(run.elevation)} | Cadence: ${spm > 0 ? `${Math.round(spm)} spm` : "--"} | Eff: ${runEfficiency(run).toFixed(2)} m/beat | Load: ${run.load > 0 ? Math.round(run.load) : "--"}`
+    ];
+    if (hasWeather(run)) {
+      lines.push(`Weather: ${fmtTemp(run.tempC)} | Wind ${fmtWind(run.windKmh)} | Humidity ${run.humidityPct >= 0 ? Math.round(run.humidityPct) + "%" : "--"} | Rain ${run.precipMm >= 0 ? run.precipMm.toFixed(1) + "mm" : "--"}`);
+    }
+    if (deep) lines.push("\n=== DEEP TELEMETRY (SPLITS, HR ZONES, DRIFT & LAPS) ===\n" + deep);
+    const dayW = state.wellness.find((w) => w.date === run.date);
+    if (dayW) {
+      lines.push(`\n=== MORNING RECOVERY (${run.date}) ===`);
+      if (dayW.sleepSecs > 3600) lines.push(`Sleep: ${(dayW.sleepSecs / 3600).toFixed(1)}h${dayW.sleepScore ? ` (score ${Math.round(dayW.sleepScore)})` : ""}`);
+      if (dayW.hrv > 0) lines.push(`HRV: ${Math.round(dayW.hrv)} ms`);
+      if (dayW.restingHr > 25) lines.push(`Resting HR: ${Math.round(dayW.restingHr)} bpm`);
+    }
+    lines.push("\n=== MY QUESTION ===");
+    lines.push("Please critique my pacing & split consistency, HR zone execution & cardiac drift, weather/cadence/elevation impact, and recommend what my next 1–2 runs should be.");
+    const prompt = lines.join("\n");
+    try { await navigator.clipboard.writeText(prompt); toast("Detailed run splits & prompt copied — paste in Gemini Pro!"); }
+    catch { toast("Opening Gemini Pro..."); }
+    window.open("https://gemini.google.com/app", "_blank", "noopener");
   }
 
   async function callGeminiOnce(apiKey, model, payload) {
@@ -1159,17 +1357,25 @@
 
   async function askGeminiCoach(question) {
     if ((state.prefs.coachMode || "pro") === "pro") {
-      const fullPrompt = `${buildCoachContext()}\n\n=== MY QUESTION ===\n${question}`;
+      toast("Fetching latest run splits & full dossier...");
+      let dossier = buildCoachContext();
+      if (state.runs.length && state.prefs.intervalsKey) {
+        const deep = await fetchActivityDeepSummaryWeb(state.runs[0]);
+        if (deep) {
+          dossier += `\n\n=== LATEST RUN DEEP TELEMETRY (${state.runs[0].date} — ${state.runs[0].name}) ===\n${deep}`;
+        }
+      }
+      const fullPrompt = `${dossier}\n\n=== MY QUESTION ===\n${question}`;
       try {
         await navigator.clipboard.writeText(fullPrompt);
-        toast("Running stats & question copied — paste into Gemini Pro!");
+        toast("Detailed stats, splits & question copied — paste into Gemini Pro!");
       } catch {
         toast("Opening Gemini Pro — copy your stats with 'Copy Stats Dossier' if clipboard was blocked.");
       }
       state.chat.push({ isUser: true, text: question });
       state.chat.push({
         isUser: false,
-        text: `Opened gemini.google.com with your full running dossier (${state.runs.length} runs) & question copied to your clipboard. Just paste (Ctrl+V / tap Paste) and send in Gemini Pro!`
+        text: `Opened gemini.google.com with your 12-week log, 35 detailed runs, 14-day Garmin recovery & latest run splits copied to clipboard. Just paste and send in Gemini Pro!`
       });
       renderChat();
       window.open("https://gemini.google.com/app", "_blank", "noopener");
@@ -1865,6 +2071,8 @@
       if (run.precipMm >= 0) items.push(["Rain", `${run.precipMm.toFixed(1)} mm`]);
     }
     $("modalBody").innerHTML = items.map(([k, v]) => `<div class="modal-kv"><span>${k}</span><strong>${escapeHtml(String(v))}</strong></div>`).join("");
+    const analyzeBtn = $("btnAnalyzeRunPro");
+    if (analyzeBtn) analyzeBtn.onclick = () => analyzeRunInGeminiProWeb(run);
     $("runModal").classList.remove("hidden");
   }
 
@@ -2061,6 +2269,11 @@
       } catch {
         toast("Could not access clipboard in this browser.");
       }
+    });
+
+    $("btnPromptLatestRun")?.addEventListener("click", () => {
+      if (!state.runs.length) { toast("Sync your Garmin runs first!"); return; }
+      analyzeRunInGeminiProWeb(state.runs[0]);
     });
 
     document.querySelectorAll(".prompt-chip").forEach((btn) => {

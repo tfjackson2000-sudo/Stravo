@@ -250,6 +250,7 @@
           <button type="button" id="btnCopyCoachStats" class="btn btn-outline btn-sm">Copy Stats Dossier</button>
         </div>
         <div class="chip-group scroll-x coach-prompts">
+          <button type="button" class="chip" id="btnPromptLatestRun">Deep-dive latest run</button>
           <button class="chip prompt-chip" data-prompt="Analyze my heart rate compared to pace over time, my aerobic efficiency, and my Garmin VO2 Max / resting HR / HRV. Am I getting aerobically fitter?">HR vs Pace fitness</button>
           <button class="chip prompt-chip" data-prompt="How do temperature, humidity, wind, and rain affect my running pace and heart rate, and how should I adjust my pacing in tough weather?">Weather &amp; HR impact</button>
           <button class="chip prompt-chip" data-prompt="Review my running over the last 4 weeks. What looks strong and what should I adjust?">Review last 4 weeks</button>
@@ -409,6 +410,9 @@
         <button id="btnCloseModal" class="icon-btn" aria-label="Close">&times;</button>
       </div>
       <div id="modalBody" class="modal-body"></div>
+      <div style="margin-top:14px;display:flex;gap:8px;justify-content:flex-end;">
+        <button id="btnAnalyzeRunPro" class="btn btn-primary" style="width:100%;">Analyze This Run in Gemini Pro (with Splits &amp; HR Zones)</button>
+      </div>
     </div>
   </div>
 

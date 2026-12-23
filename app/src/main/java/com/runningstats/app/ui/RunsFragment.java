@@ -1,12 +1,15 @@
 package com.runningstats.app.ui;
 
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -20,13 +23,18 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.runningstats.app.MainActivity;
 import com.runningstats.app.R;
+import com.runningstats.app.data.IntervalsClient;
 import com.runningstats.app.data.StatsCalculator;
 import com.runningstats.app.model.RunActivity;
+import com.runningstats.app.model.WellnessEntry;
+import com.runningstats.app.util.CoachPromptHelper;
 import com.runningstats.app.util.FormatUtils;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class RunsFragment extends Fragment implements RefreshableFragment {
 
@@ -39,6 +47,8 @@ public class RunsFragment extends Fragment implements RefreshableFragment {
     private List<RunActivity> allRuns = new ArrayList<>();
     private Integer selectedYear = null; // null = All Years
     private String searchQuery = "";
+    private ExecutorService executor;
+    private Handler mainHandler;
 
     @Nullable
     @Override
@@ -49,6 +59,9 @@ public class RunsFragment extends Fragment implements RefreshableFragment {
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+
+        executor = Executors.newSingleThreadExecutor();
+        mainHandler = new Handler(Looper.getMainLooper());
 
         etSearchRuns = view.findViewById(R.id.etSearchRuns);
         chipGroupYears = view.findViewById(R.id.chipGroupYears);
@@ -74,6 +87,14 @@ public class RunsFragment extends Fragment implements RefreshableFragment {
         });
 
         refreshData();
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        if (executor != null) {
+            executor.shutdownNow();
+        }
     }
 
     @Override
@@ -145,7 +166,8 @@ public class RunsFragment extends Fragment implements RefreshableFragment {
 
     private void showRunDetailDialog(RunActivity run) {
         if (!(getActivity() instanceof MainActivity) || !isAdded()) return;
-        boolean useMiles = ((MainActivity) getActivity()).getPrefs().useMiles();
+        MainActivity host = (MainActivity) getActivity();
+        boolean useMiles = host.getPrefs().useMiles();
 
         StringBuilder sb = new StringBuilder();
         sb.append("Date: ").append(FormatUtils.formatDate(run.getLocalDate())).append("\n");
@@ -190,7 +212,24 @@ public class RunsFragment extends Fragment implements RefreshableFragment {
         new MaterialAlertDialogBuilder(requireContext())
                 .setTitle(run.name)
                 .setMessage(sb.toString().trim())
-                .setPositiveButton("Close", null)
+                .setPositiveButton("Analyze in Gemini Pro", (d, w) -> analyzeRunInGeminiPro(host, run))
+                .setNegativeButton("Close", null)
                 .show();
+    }
+
+    private void analyzeRunInGeminiPro(MainActivity host, RunActivity run) {
+        Toast.makeText(requireContext(), "Pulling splits, HR zones & cardiac drift...", Toast.LENGTH_SHORT).show();
+        executor.execute(() -> {
+            boolean useMiles = host.getPrefs().useMiles();
+            String deepTelemetry = IntervalsClient.fetchActivityDeepSummary(host.getPrefs(), run, useMiles);
+            List<RunActivity> runs = host.getDb().getAllRuns();
+            List<WellnessEntry> wellness = host.getDb().getAllWellness();
+            String prompt = StatsCalculator.buildSingleRunCoachPrompt(run, deepTelemetry, runs, wellness, host.getPrefs());
+
+            mainHandler.post(() -> {
+                if (!isAdded()) return;
+                CoachPromptHelper.copyAndLaunchGeminiPro(requireContext(), "Stravo Run Deep-Dive", prompt);
+            });
+        });
     }
 }
