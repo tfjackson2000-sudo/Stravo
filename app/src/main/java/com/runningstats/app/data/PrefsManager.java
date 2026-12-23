@@ -14,6 +14,7 @@ public class PrefsManager {
     private static final String KEY_LAST_SYNC_MS = "last_sync_ms";
     private static final String KEY_GEMINI_API_KEY = "gemini_api_key";
     private static final String KEY_GEMINI_MODEL = "gemini_model_v2";
+    private static final String KEY_USE_GEMINI_PRO_APP = "use_gemini_pro_app";
 
     // Optional Athlete Profile & Coaching Goals
     private static final String KEY_PROFILE_AGE = "profile_age";
@@ -120,6 +121,14 @@ public class PrefsManager {
     public void setGeminiModel(String model) {
         String clean = (model == null || model.trim().isEmpty()) ? DEFAULT_GEMINI_MODEL : model.trim();
         prefs.edit().putString(KEY_GEMINI_MODEL, clean).apply();
+    }
+
+    public boolean useGeminiProApp() {
+        return prefs.getBoolean(KEY_USE_GEMINI_PRO_APP, true);
+    }
+
+    public void setUseGeminiProApp(boolean useProApp) {
+        prefs.edit().putBoolean(KEY_USE_GEMINI_PRO_APP, useProApp).apply();
     }
 
     // ---------- Athlete Profile ----------

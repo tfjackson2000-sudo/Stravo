@@ -242,6 +242,13 @@
     <!-- TAB 4: AI COACH -->
     <section id="tab-coach" class="tab-panel">
       <div class="card coach-shell">
+        <div class="coach-mode-bar" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <div id="coachModeChips" class="chip-group">
+            <button type="button" class="chip active" data-coach-mode="pro">Gemini Pro (Web/App)</button>
+            <button type="button" class="chip" data-coach-mode="api">In-App API</button>
+          </div>
+          <button type="button" id="btnCopyCoachStats" class="btn btn-outline btn-sm">Copy Stats Dossier</button>
+        </div>
         <div class="chip-group scroll-x coach-prompts">
           <button class="chip prompt-chip" data-prompt="Analyze my heart rate compared to pace over time, my aerobic efficiency, and my Garmin VO2 Max / resting HR / HRV. Am I getting aerobically fitter?">HR vs Pace fitness</button>
           <button class="chip prompt-chip" data-prompt="How do temperature, humidity, wind, and rain affect my running pace and heart rate, and how should I adjust my pacing in tough weather?">Weather &amp; HR impact</button>

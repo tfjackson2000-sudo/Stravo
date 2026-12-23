@@ -19,6 +19,7 @@
       lastSyncMs: 0,
       geminiKey: "",
       geminiModel: DEFAULT_GEMINI_MODEL,
+      coachMode: "pro",
       profileAge: 0,
       profileSex: "",
       profileMaxHr: 0,
@@ -1125,7 +1126,7 @@
 
   async function callGeminiOnce(apiKey, model, payload) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25000);
+    const timer = setTimeout(() => controller.abort(), 75000);
     try {
       const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
         method: "POST",
@@ -1157,9 +1158,27 @@
   }
 
   async function askGeminiCoach(question) {
+    if ((state.prefs.coachMode || "pro") === "pro") {
+      const fullPrompt = `${buildCoachContext()}\n\n=== MY QUESTION ===\n${question}`;
+      try {
+        await navigator.clipboard.writeText(fullPrompt);
+        toast("Running stats & question copied — paste into Gemini Pro!");
+      } catch {
+        toast("Opening Gemini Pro — copy your stats with 'Copy Stats Dossier' if clipboard was blocked.");
+      }
+      state.chat.push({ isUser: true, text: question });
+      state.chat.push({
+        isUser: false,
+        text: `Opened gemini.google.com with your full running dossier (${state.runs.length} runs) & question copied to your clipboard. Just paste (Ctrl+V / tap Paste) and send in Gemini Pro!`
+      });
+      renderChat();
+      window.open("https://gemini.google.com/app", "_blank", "noopener");
+      return;
+    }
+
     const key = state.prefs.geminiKey.trim();
     if (!key) {
-      toast("Add your Gemini API key in You → Settings first.");
+      toast("Add your Gemini API key in You → Settings, or switch to 'Gemini Pro (Web/App)'.");
       switchTab("settings");
       return;
     }
@@ -1850,10 +1869,22 @@
   }
 
   function renderChat() {
+    const mode = state.prefs.coachMode || "pro";
+    const modeChips = $("coachModeChips");
+    if (modeChips) {
+      modeChips.querySelectorAll(".chip").forEach((b) => {
+        b.classList.toggle("active", b.dataset.coachMode === mode);
+      });
+    }
+    const sendBtn = $("btnCoachSend");
+    if (sendBtn) sendBtn.textContent = mode === "pro" ? "Ask Pro" : "Ask";
+
     if (!state.chat.length) {
-      const msg = state.prefs.geminiKey
-        ? `Hi! I have ${state.runs.length} of your runs loaded. Tap a prompt above or ask about your HR vs. pace trends, VO2 Max, mileage ramp, or next week's plan!`
-        : `Hi! I'm your AI Running Coach (${state.runs.length} runs loaded).\n\nPaste your personal Gemini API key in You → Settings to start chatting with your running stats.`;
+      const msg = mode === "pro"
+        ? `Gemini Pro mode (${state.runs.length} runs loaded).\n\nTap any prompt above or type your own question — Stravo will copy your full Garmin stats, HR-vs-pace trends, health & weather dossier to your clipboard and open gemini.google.com for your Google AI Pro!`
+        : (state.prefs.geminiKey
+          ? `In-App API mode (${state.runs.length} runs loaded). Tap a prompt above or ask about your HR vs. pace trends, VO2 Max, mileage ramp, or next week's plan!`
+          : `In-App API mode (${state.runs.length} runs loaded).\n\nPaste a Gemini API key in You → Settings, or switch back to 'Gemini Pro (Web/App)' above.`);
       state.chat.push({ isUser: false, text: msg });
     }
     const container = $("chatMessages");
@@ -2012,6 +2043,24 @@
     $("feedSearch").addEventListener("input", (e) => {
       state.feedSearch = e.target.value.trim();
       renderFeed();
+    });
+
+    $("coachModeChips")?.querySelectorAll(".chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.prefs.coachMode = btn.dataset.coachMode;
+        savePrefs();
+        if (state.chat.length === 1 && !state.chat[0].isUser) state.chat = [];
+        renderChat();
+      });
+    });
+
+    $("btnCopyCoachStats")?.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(buildCoachContext());
+        toast(`Full running & Garmin health dossier copied (${state.runs.length} runs)!`);
+      } catch {
+        toast("Could not access clipboard in this browser.");
+      }
     });
 
     document.querySelectorAll(".prompt-chip").forEach((btn) => {

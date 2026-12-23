@@ -164,8 +164,8 @@ public class GeminiClient {
 
         HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
         conn.setRequestMethod("POST");
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(25000);
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(75000);
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
         conn.setRequestProperty("x-goog-api-key", apiKey);
@@ -287,8 +287,8 @@ public class GeminiClient {
             if (conn != null) conn.disconnect();
         }
         List<String> ordered = new ArrayList<>();
-        ordered.addAll(liteModels);
         ordered.addAll(flashModels);
+        ordered.addAll(liteModels);
         return ordered;
     }
 
