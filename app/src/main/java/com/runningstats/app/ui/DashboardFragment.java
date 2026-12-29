@@ -52,6 +52,10 @@ public class DashboardFragment extends Fragment implements RefreshableFragment {
     private TextView tvHealthRhr;
     private TextView tvHealthHrv;
     private TextView tvHealthSleep;
+    private View dividerHealthExtra;
+    private View rowHealthExtra;
+    private TextView tvHealthBodyBattery;
+    private TextView tvHealthStressSteps;
     private TextView tvPersonalBests;
     private TextView tvLoadSummary;
     private TextView tvHighlights;
@@ -100,6 +104,10 @@ public class DashboardFragment extends Fragment implements RefreshableFragment {
         tvHealthRhr = view.findViewById(R.id.tvHealthRhr);
         tvHealthHrv = view.findViewById(R.id.tvHealthHrv);
         tvHealthSleep = view.findViewById(R.id.tvHealthSleep);
+        dividerHealthExtra = view.findViewById(R.id.dividerHealthExtra);
+        rowHealthExtra = view.findViewById(R.id.rowHealthExtra);
+        tvHealthBodyBattery = view.findViewById(R.id.tvHealthBodyBattery);
+        tvHealthStressSteps = view.findViewById(R.id.tvHealthStressSteps);
         tvPersonalBests = view.findViewById(R.id.tvPersonalBests);
         tvLoadSummary = view.findViewById(R.id.tvLoadSummary);
         tvHighlights = view.findViewById(R.id.tvHighlights);
@@ -293,6 +301,22 @@ public class DashboardFragment extends Fragment implements RefreshableFragment {
             tvHealthSleep.setText(sleepSb.toString());
         } else {
             tvHealthSleep.setText("--");
+        }
+
+        boolean hasExtraHealth = ws.avgBodyBatteryHigh > 0 || ws.avgStress > 0 || ws.avgSteps > 0;
+        dividerHealthExtra.setVisibility(hasExtraHealth ? View.VISIBLE : View.GONE);
+        rowHealthExtra.setVisibility(hasExtraHealth ? View.VISIBLE : View.GONE);
+        if (hasExtraHealth) {
+            tvHealthBodyBattery.setText(ws.avgBodyBatteryHigh > 0
+                    ? String.format(Locale.US, "%.0f / 100", ws.avgBodyBatteryHigh)
+                    : "--");
+            StringBuilder ss = new StringBuilder();
+            if (ws.avgStress > 0) ss.append(String.format(Locale.US, "Stress %.0f", ws.avgStress));
+            if (ws.avgSteps > 0) {
+                if (ss.length() > 0) ss.append(" • ");
+                ss.append(String.format(Locale.US, "%,.0f/d", ws.avgSteps));
+            }
+            tvHealthStressSteps.setText(ss.length() > 0 ? ss.toString() : "--");
         }
 
         // Personal Bests

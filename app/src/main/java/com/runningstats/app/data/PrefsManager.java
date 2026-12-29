@@ -39,6 +39,12 @@ public class PrefsManager {
     private static final String KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms";
     private static final String KEY_SKIPPED_UPDATE_VERSION = "skipped_update_version";
 
+    // Garmin Connect Personal API (optional hybrid health booster: Body Battery, Stress, Steps, Sleep Stages)
+    private static final String KEY_GARMIN_PERSONAL_KEY = "garmin_personal_api_key";
+    private static final String KEY_GARMIN_ACCESS_TOKEN = "garmin_personal_access_token";
+    private static final String KEY_GARMIN_TOKEN_EXPIRY_MS = "garmin_personal_token_expiry_ms";
+    private static final String KEY_LAST_GARMIN_HEALTH_SYNC_MS = "last_garmin_health_sync_ms";
+
     public static final String DEFAULT_GEMINI_MODEL = "gemini-pro-latest";
 
     private final SharedPreferences prefs;
@@ -270,5 +276,56 @@ public class PrefsManager {
 
     public void setSkippedUpdateVersion(int versionCode) {
         prefs.edit().putInt(KEY_SKIPPED_UPDATE_VERSION, versionCode).apply();
+    }
+
+    // ---------- Garmin Connect Personal API ----------
+
+    public String getGarminPersonalApiKey() {
+        String saved = prefs.getString(KEY_GARMIN_PERSONAL_KEY, "");
+        return saved != null ? saved.trim() : "";
+    }
+
+    public void setGarminPersonalApiKey(String apiKey) {
+        String clean = apiKey != null ? apiKey.trim() : "";
+        prefs.edit()
+                .putString(KEY_GARMIN_PERSONAL_KEY, clean)
+                .remove(KEY_GARMIN_ACCESS_TOKEN)
+                .remove(KEY_GARMIN_TOKEN_EXPIRY_MS)
+                .apply();
+    }
+
+    public boolean isGarminPersonalConnected() {
+        return !getGarminPersonalApiKey().isEmpty();
+    }
+
+    public void clearGarminPersonalKey() {
+        prefs.edit()
+                .remove(KEY_GARMIN_PERSONAL_KEY)
+                .remove(KEY_GARMIN_ACCESS_TOKEN)
+                .remove(KEY_GARMIN_TOKEN_EXPIRY_MS)
+                .apply();
+    }
+
+    public String getGarminAccessToken() {
+        return prefs.getString(KEY_GARMIN_ACCESS_TOKEN, "");
+    }
+
+    public long getGarminTokenExpiryMs() {
+        return prefs.getLong(KEY_GARMIN_TOKEN_EXPIRY_MS, 0L);
+    }
+
+    public void setGarminAccessToken(String token, long expiryMs) {
+        prefs.edit()
+                .putString(KEY_GARMIN_ACCESS_TOKEN, token != null ? token.trim() : "")
+                .putLong(KEY_GARMIN_TOKEN_EXPIRY_MS, expiryMs)
+                .apply();
+    }
+
+    public long getLastGarminHealthSyncMs() {
+        return prefs.getLong(KEY_LAST_GARMIN_HEALTH_SYNC_MS, 0L);
+    }
+
+    public void setLastGarminHealthSyncMs(long timestampMs) {
+        prefs.edit().putLong(KEY_LAST_GARMIN_HEALTH_SYNC_MS, timestampMs).apply();
     }
 }

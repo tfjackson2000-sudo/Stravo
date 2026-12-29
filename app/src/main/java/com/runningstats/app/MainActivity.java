@@ -21,6 +21,7 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.runningstats.app.data.GarminCsvImporter;
+import com.runningstats.app.data.GarminPersonalClient;
 import com.runningstats.app.data.IntervalsClient;
 import com.runningstats.app.data.PrefsManager;
 import com.runningstats.app.data.RunDatabaseHelper;
@@ -235,6 +236,20 @@ public class MainActivity extends AppCompatActivity {
                     );
                 } catch (Exception ignored) {
                 }
+                int garminPersonalDays = 0;
+                try {
+                    if (prefs.isGarminPersonalConnected()) {
+                        garminPersonalDays = GarminPersonalClient.syncHealth(
+                                prefs, db, fullHistory ? 90 : 14, msg ->
+                                        mainHandler.post(() -> {
+                                            if (callback != null) {
+                                                callback.onProgress(msg);
+                                            }
+                                        })
+                        );
+                    }
+                } catch (Exception ignored) {
+                }
                 int weatherEnriched = 0;
                 try {
                     if (prefs.hasWeatherCoords() || !prefs.getWeatherCity().isEmpty()) {
@@ -248,8 +263,10 @@ public class MainActivity extends AppCompatActivity {
                     }
                 } catch (Exception ignored) {
                 }
+                int totalHealthDays = Math.max(wellnessSynced, garminPersonalDays);
                 String doneMsg = "Synced " + synced + " run" + (synced == 1 ? "" : "s")
-                        + (wellnessSynced > 0 ? ", " + wellnessSynced + " health days" : "")
+                        + (totalHealthDays > 0 ? ", " + totalHealthDays + " health days" : "")
+                        + (garminPersonalDays > 0 ? " (incl. Body Battery/Stress)" : "")
                         + (weatherEnriched > 0 ? ", " + weatherEnriched + " weather matched" : "")
                         + ".";
                 mainHandler.post(() -> {
@@ -270,6 +287,43 @@ public class MainActivity extends AppCompatActivity {
                     } else {
                         Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show();
                     }
+                });
+            }
+        });
+    }
+
+    public void syncGarminPersonalHealth(int daysBack, SyncCallback callback) {
+        if (isSyncing) {
+            if (callback != null) callback.onComplete(false, "Another sync is already running...");
+            return;
+        }
+        if (!prefs.isGarminPersonalConnected()) {
+            if (callback != null) callback.onComplete(false, "Paste your Garmin Personal API Key first.");
+            return;
+        }
+        isSyncing = true;
+        executor.execute(() -> {
+            try {
+                int days = GarminPersonalClient.syncHealth(prefs, db, daysBack, msg ->
+                        mainHandler.post(() -> {
+                            if (callback != null) callback.onProgress(msg);
+                        })
+                );
+                String doneMsg = days > 0
+                        ? "Synced " + days + " days of Garmin Body Battery, Stress, Steps & Sleep!"
+                        : "Connected to Garmin Personal API (no new health days returned yet).";
+                mainHandler.post(() -> {
+                    isSyncing = false;
+                    notifyDataChanged();
+                    if (callback != null) callback.onComplete(true, doneMsg);
+                    else Toast.makeText(MainActivity.this, doneMsg, Toast.LENGTH_LONG).show();
+                });
+            } catch (Exception e) {
+                String err = "Garmin Personal API sync failed: " + e.getMessage();
+                mainHandler.post(() -> {
+                    isSyncing = false;
+                    if (callback != null) callback.onComplete(false, err);
+                    else Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show();
                 });
             }
         });

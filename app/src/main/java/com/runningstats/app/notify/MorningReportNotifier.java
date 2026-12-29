@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat;
 
 import com.runningstats.app.R;
 import com.runningstats.app.ReportActivity;
+import com.runningstats.app.data.GarminPersonalClient;
 import com.runningstats.app.data.IntervalsClient;
 import com.runningstats.app.data.PrefsManager;
 import com.runningstats.app.data.RunDatabaseHelper;
@@ -54,6 +55,10 @@ public class MorningReportNotifier {
         public String rhrDetail = "";
         public String vo2Headline = "--";
         public String loadDetail = "";
+        public String bodyBatteryHeadline = "--";
+        public String bodyBatteryDetail = "";
+        public String stressStepsHeadline = "--";
+        public String stressStepsDetail = "";
         public String todayWeatherHeadline = "--";
         public String todayWeatherDetail = "";
         public String todayWorkoutSuggestion = "";
@@ -114,6 +119,12 @@ public class MorningReportNotifier {
             }
             try {
                 IntervalsClient.syncRuns(prefs, db, false, null);
+            } catch (Exception ignored) {
+            }
+        }
+        if (syncFresh && prefs.isGarminPersonalConnected()) {
+            try {
+                GarminPersonalClient.syncHealth(prefs, db, 7, null);
             } catch (Exception ignored) {
             }
         }
@@ -178,6 +189,10 @@ public class MorningReportNotifier {
                 String avgStr = String.format(Locale.US, "30d avg: %.1fh", avg30.avgSleepHours);
                 data.sleepDetail = data.sleepDetail.isEmpty() ? avgStr : (data.sleepDetail + " • " + avgStr);
             }
+            if (latest.sleepDeepSecs > 0 || latest.sleepRemSecs > 0) {
+                data.sleepDetail += String.format(Locale.US, "\nDeep %dm • REM %dm",
+                        latest.sleepDeepSecs / 60, latest.sleepRemSecs / 60);
+            }
         } else {
             data.sleepDetail = "Sync watch to Garmin Connect";
         }
@@ -232,6 +247,49 @@ public class MorningReportNotifier {
                 load.currentWeekStreak
         );
 
+        // Garmin Personal API Body Battery, Stress & Steps
+        boolean highStressFlag = false;
+        boolean lowBodyBatteryFlag = false;
+        if (latest != null && latest.hasBodyBattery()) {
+            int morningBb = latest.getBestBodyBatteryMorning();
+            int currentBb = latest.getBestBodyBatteryCurrent();
+            data.bodyBatteryHeadline = morningBb + " / 100";
+            if (currentBb > 0 && currentBb != morningBb) {
+                data.bodyBatteryDetail = String.format(Locale.US, "Current/Low: %d • Peak: %d", currentBb, morningBb);
+            } else {
+                data.bodyBatteryDetail = "Garmin morning charge";
+            }
+            signals++;
+            if (morningBb >= 75) score += 2;
+            else if (morningBb >= 50) score += 1;
+            else lowBodyBatteryFlag = true;
+            if (currentBb > 0 && currentBb <= 20) lowBodyBatteryFlag = true;
+        } else {
+            data.bodyBatteryDetail = prefs.isGarminPersonalConnected()
+                    ? "Sync Garmin watch for Body Battery"
+                    : "Add Garmin Personal API key in Settings";
+        }
+
+        if (latest != null && (latest.avgStress > 0 || latest.steps > 0)) {
+            if (latest.avgStress > 0) {
+                String sLabel = latest.avgStress <= 25 ? "Rest"
+                        : (latest.avgStress <= 40 ? "Low"
+                        : (latest.avgStress <= 60 ? "Moderate" : "High"));
+                data.stressStepsHeadline = latest.avgStress + " (" + sLabel + ")";
+                if (latest.avgStress >= 42) highStressFlag = true;
+            } else {
+                data.stressStepsHeadline = String.format(Locale.US, "%,d steps", latest.steps);
+            }
+            List<String> sBits = new ArrayList<>();
+            if (latest.steps > 0) sBits.add(String.format(Locale.US, "%,d steps today", latest.steps));
+            if (avg30.avgStress > 0) sBits.add(String.format(Locale.US, "30d avg stress %.0f", avg30.avgStress));
+            data.stressStepsDetail = sBits.isEmpty() ? "Garmin all-day tracking" : String.join(" • ", sBits);
+        } else {
+            data.stressStepsDetail = prefs.isGarminPersonalConnected()
+                    ? "Sync Garmin watch for Stress & Steps"
+                    : "Add Garmin Personal API key in Settings";
+        }
+
         if (signals == 0) {
             data.readinessBadge = "Morning Summary";
             data.todayWorkoutSuggestion = "Sync your Garmin watch to Garmin Connect, then pull down to refresh for your personalized readiness & run guidance.";
@@ -273,6 +331,7 @@ public class MorningReportNotifier {
         }
 
         List<String> mBits = new ArrayList<>();
+        if (!data.bodyBatteryHeadline.equals("--")) mBits.add("BB " + data.bodyBatteryHeadline);
         if (!data.sleepHeadline.equals("--")) mBits.add("Sleep " + data.sleepHeadline);
         if (!data.hrvHeadline.equals("--")) mBits.add("HRV " + data.hrvHeadline);
         if (!data.rhrHeadline.equals("--")) mBits.add("RHR " + data.rhrHeadline);
@@ -322,6 +381,16 @@ public class MorningReportNotifier {
                     FormatUtils.formatDistance(prevWkSum.totalDistanceMeters, useMiles)
             );
         }
+        if (latest != null && (latest.hasBodyBattery() || latest.avgStress > 0 || latest.steps > 0)) {
+            List<String> evGarmin = new ArrayList<>();
+            if (latest.hasBodyBattery()) {
+                int cur = latest.getBestBodyBatteryCurrent();
+                evGarmin.add("Body Battery: " + (cur > 0 ? cur : latest.getBestBodyBatteryMorning()) + "/100");
+            }
+            if (latest.avgStress > 0) evGarmin.add("Avg Stress: " + latest.avgStress);
+            if (latest.steps > 0) evGarmin.add(String.format(Locale.US, "%,d steps", latest.steps));
+            data.todayRecapDetail += "\n" + String.join(" • ", evGarmin);
+        }
 
         // Sleep Coach: compute tonight's recommended sleep need (minutes)
         int sleepNeedMin = 465; // 7h 45m baseline for active runners
@@ -340,6 +409,10 @@ public class MorningReportNotifier {
         if (lowHrvFlag || load.acwr > 1.30) {
             sleepNeedMin += 20;
             sleepReasons.add("elevated training load");
+        }
+        if (highStressFlag || lowBodyBatteryFlag) {
+            sleepNeedMin += 20;
+            sleepReasons.add("high stress / drained Body Battery");
         }
         sleepNeedMin = Math.max(450, Math.min(555, sleepNeedMin)); // 7h30m to 9h15m
         // Round to nearest 15 mins for a clean Garmin-style target
@@ -415,6 +488,11 @@ public class MorningReportNotifier {
         DailyReportData d = buildReportData(appCtx, true);
 
         StringBuilder body = new StringBuilder();
+        if (!d.bodyBatteryHeadline.equals("--")) {
+            body.append("Body Battery: ").append(d.bodyBatteryHeadline);
+            if (!d.stressStepsHeadline.equals("--")) body.append(" • Stress: ").append(d.stressStepsHeadline);
+            body.append("\n");
+        }
         body.append("Sleep: ").append(d.sleepHeadline);
         if (!d.sleepDetail.isEmpty()) body.append(" (").append(d.sleepDetail).append(")");
         body.append("\nHRV: ").append(d.hrvHeadline);
@@ -526,7 +604,7 @@ public class MorningReportNotifier {
         LocalDate twoDaysAgo = LocalDate.now().minusDays(2);
         for (WellnessEntry w : allWellness) {
             if (!w.getLocalDate().isBefore(twoDaysAgo)
-                    && (w.sleepSecs > 3600 || w.sleepScore > 0 || w.hrv > 0 || w.restingHr > 25)) {
+                    && (w.sleepSecs > 3600 || w.sleepScore > 0 || w.hrv > 0 || w.restingHr > 25 || w.hasBodyBattery() || w.avgStress > 0)) {
                 return w;
             }
         }

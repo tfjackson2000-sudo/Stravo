@@ -47,6 +47,8 @@ public class ReportActivity extends AppCompatActivity {
     private TextView tvRepHrv, tvRepHrvDetail;
     private TextView tvRepRhr, tvRepRhrDetail;
     private TextView tvRepVo2, tvRepLoadDetail;
+    private TextView tvRepBodyBattery, tvRepBodyBatteryDetail;
+    private TextView tvRepStressSteps, tvRepStressStepsDetail;
     private TextView tvRepTodayWxTitle, tvRepTodayWxHeadline, tvRepTodayWxDetail;
     private TextView tvRepMorningSuggestion;
 
@@ -104,6 +106,10 @@ public class ReportActivity extends AppCompatActivity {
         tvRepRhrDetail = findViewById(R.id.tvRepRhrDetail);
         tvRepVo2 = findViewById(R.id.tvRepVo2);
         tvRepLoadDetail = findViewById(R.id.tvRepLoadDetail);
+        tvRepBodyBattery = findViewById(R.id.tvRepBodyBattery);
+        tvRepBodyBatteryDetail = findViewById(R.id.tvRepBodyBatteryDetail);
+        tvRepStressSteps = findViewById(R.id.tvRepStressSteps);
+        tvRepStressStepsDetail = findViewById(R.id.tvRepStressStepsDetail);
         tvRepTodayWxTitle = findViewById(R.id.tvRepTodayWxTitle);
         tvRepTodayWxHeadline = findViewById(R.id.tvRepTodayWxHeadline);
         tvRepTodayWxDetail = findViewById(R.id.tvRepTodayWxDetail);
@@ -220,6 +226,10 @@ public class ReportActivity extends AppCompatActivity {
         tvRepRhrDetail.setText(latestData.rhrDetail);
         tvRepVo2.setText(latestData.vo2Headline);
         tvRepLoadDetail.setText(latestData.loadDetail);
+        tvRepBodyBattery.setText(latestData.bodyBatteryHeadline);
+        tvRepBodyBatteryDetail.setText(latestData.bodyBatteryDetail);
+        tvRepStressSteps.setText(latestData.stressStepsHeadline);
+        tvRepStressStepsDetail.setText(latestData.stressStepsDetail);
         tvRepTodayWxTitle.setText("Today's Running Weather" + cityShort);
         tvRepTodayWxHeadline.setText(latestData.todayWeatherHeadline);
         tvRepTodayWxDetail.setText(latestData.todayWeatherDetail);

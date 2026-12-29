@@ -58,6 +58,14 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
     private MaterialButton btnOpenIntervals;
     private TextView tvSyncProgress;
 
+    private TextView tvGarminPersonalStatus;
+    private TextInputEditText etGarminPersonalKey;
+    private MaterialButton btnSaveGarminPersonal;
+    private MaterialButton btnSyncGarminPersonal;
+    private MaterialButton btnOpenGarminPersonal;
+    private MaterialButton btnRemoveGarminPersonal;
+    private TextView tvGarminPersonalProgress;
+
     private MaterialButton btnImportCsv;
     private TextView tvCsvStatus;
 
@@ -163,6 +171,14 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         btnSyncIncremental = view.findViewById(R.id.btnSyncIncremental);
         btnOpenIntervals = view.findViewById(R.id.btnOpenIntervals);
         tvSyncProgress = view.findViewById(R.id.tvSyncProgress);
+
+        tvGarminPersonalStatus = view.findViewById(R.id.tvGarminPersonalStatus);
+        etGarminPersonalKey = view.findViewById(R.id.etGarminPersonalKey);
+        btnSaveGarminPersonal = view.findViewById(R.id.btnSaveGarminPersonal);
+        btnSyncGarminPersonal = view.findViewById(R.id.btnSyncGarminPersonal);
+        btnOpenGarminPersonal = view.findViewById(R.id.btnOpenGarminPersonal);
+        btnRemoveGarminPersonal = view.findViewById(R.id.btnRemoveGarminPersonal);
+        tvGarminPersonalProgress = view.findViewById(R.id.tvGarminPersonalProgress);
 
         btnImportCsv = view.findViewById(R.id.btnImportCsv);
         tvCsvStatus = view.findViewById(R.id.tvCsvStatus);
@@ -328,6 +344,42 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
             startActivity(intent);
         });
 
+        btnSaveGarminPersonal.setOnClickListener(v -> {
+            MainActivity host = getHostActivity();
+            if (host == null) return;
+            String key = getText(etGarminPersonalKey);
+            if (key.isEmpty()) {
+                Toast.makeText(requireContext(), "Paste your Garmin Personal API Key first.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            host.getPrefs().setGarminPersonalApiKey(key);
+            runGarminPersonalSync(90);
+        });
+
+        btnSyncGarminPersonal.setOnClickListener(v -> {
+            MainActivity host = getHostActivity();
+            if (host == null) return;
+            String typed = getText(etGarminPersonalKey);
+            if (!typed.isEmpty()) {
+                host.getPrefs().setGarminPersonalApiKey(typed);
+            }
+            runGarminPersonalSync(14);
+        });
+
+        btnOpenGarminPersonal.setOnClickListener(v -> {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://connect.garmin.com/modern/settings"));
+            startActivity(intent);
+        });
+
+        btnRemoveGarminPersonal.setOnClickListener(v -> {
+            MainActivity host = getHostActivity();
+            if (host == null) return;
+            host.getPrefs().clearGarminPersonalKey();
+            etGarminPersonalKey.setText("");
+            Toast.makeText(requireContext(), "Removed Garmin Personal API key.", Toast.LENGTH_SHORT).show();
+            refreshData();
+        });
+
         btnImportCsv.setOnClickListener(v -> csvPickerLauncher.launch(new String[]{"text/*", "application/octet-stream", "*/*"}));
 
         btnSaveProfile.setOnClickListener(v -> {
@@ -441,6 +493,7 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
         switchMorningReport.setChecked(prefs.isMorningReportEnabled());
         switchEveningReport.setChecked(prefs.isEveningReportEnabled());
         etIntervalsKey.setText(prefs.getIntervalsApiKey());
+        etGarminPersonalKey.setText(prefs.getGarminPersonalApiKey());
 
         etProfileAge.setText(prefs.getProfileAge() > 0 ? String.valueOf(prefs.getProfileAge()) : "");
         etProfileSex.setText(prefs.getProfileSex());
@@ -470,6 +523,13 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
                     + FormatUtils.formatTimestamp(prefs.getLastSyncMs()) + ")");
         } else {
             tvConnectionStatus.setText("Status: Not connected • " + runCount + " runs stored locally");
+        }
+
+        if (prefs.isGarminPersonalConnected()) {
+            tvGarminPersonalStatus.setText("Status: Connected (Body Battery, Stress, Steps & Sleep Stages • Last sync: "
+                    + FormatUtils.formatTimestamp(prefs.getLastGarminHealthSyncMs()) + ")");
+        } else {
+            tvGarminPersonalStatus.setText("Status: Not connected (Optional — adds Body Battery, Stress, Steps & Sleep Stages)");
         }
 
         String timeStr = String.format(Locale.US, "%02d:%02d", prefs.getMorningReportHour(), prefs.getMorningReportMinute());
@@ -550,6 +610,35 @@ public class SettingsFragment extends Fragment implements RefreshableFragment {
             public void onComplete(boolean success, String message) {
                 if (!isAdded()) return;
                 btnTestEvening.setEnabled(true);
+                Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show();
+                refreshData();
+            }
+        });
+    }
+
+    private void runGarminPersonalSync(int daysBack) {
+        MainActivity host = getHostActivity();
+        if (host == null) return;
+
+        tvGarminPersonalProgress.setVisibility(View.VISIBLE);
+        tvGarminPersonalProgress.setText("Connecting to Garmin Connect Personal API...");
+        btnSaveGarminPersonal.setEnabled(false);
+        btnSyncGarminPersonal.setEnabled(false);
+
+        host.syncGarminPersonalHealth(daysBack, new MainActivity.SyncCallback() {
+            @Override
+            public void onProgress(String message) {
+                if (isAdded()) {
+                    tvGarminPersonalProgress.setText(message);
+                }
+            }
+
+            @Override
+            public void onComplete(boolean success, String message) {
+                if (!isAdded()) return;
+                btnSaveGarminPersonal.setEnabled(true);
+                btnSyncGarminPersonal.setEnabled(true);
+                tvGarminPersonalProgress.setText(message);
                 Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show();
                 refreshData();
             }

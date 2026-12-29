@@ -17,7 +17,7 @@ import java.util.Random;
 
 public class RunDatabaseHelper extends SQLiteOpenHelper {
     private static final String DB_NAME = "runstats.db";
-    private static final int DB_VERSION = 3;
+    private static final int DB_VERSION = 4;
 
     private static final String TABLE_RUNS = "runs";
     private static final String TABLE_WELLNESS = "wellness";
@@ -64,7 +64,14 @@ public class RunDatabaseHelper extends SQLiteOpenHelper {
                         "sleep_secs INTEGER NOT NULL, " +
                         "sleep_score REAL NOT NULL, " +
                         "weight REAL NOT NULL, " +
-                        "is_sample INTEGER NOT NULL DEFAULT 0" +
+                        "is_sample INTEGER NOT NULL DEFAULT 0, " +
+                        "body_battery_high INTEGER NOT NULL DEFAULT 0, " +
+                        "body_battery_low INTEGER NOT NULL DEFAULT 0, " +
+                        "body_battery_latest INTEGER NOT NULL DEFAULT 0, " +
+                        "avg_stress INTEGER NOT NULL DEFAULT 0, " +
+                        "steps INTEGER NOT NULL DEFAULT 0, " +
+                        "sleep_deep_secs INTEGER NOT NULL DEFAULT 0, " +
+                        "sleep_rem_secs INTEGER NOT NULL DEFAULT 0" +
                         ")"
         );
     }
@@ -81,6 +88,15 @@ public class RunDatabaseHelper extends SQLiteOpenHelper {
             safeAddColumn(db, TABLE_RUNS, "wind_kmh REAL NOT NULL DEFAULT -1");
             safeAddColumn(db, TABLE_RUNS, "humidity_pct REAL NOT NULL DEFAULT -1");
             safeAddColumn(db, TABLE_RUNS, "precip_mm REAL NOT NULL DEFAULT -1");
+        }
+        if (oldVersion < 4) {
+            safeAddColumn(db, TABLE_WELLNESS, "body_battery_high INTEGER NOT NULL DEFAULT 0");
+            safeAddColumn(db, TABLE_WELLNESS, "body_battery_low INTEGER NOT NULL DEFAULT 0");
+            safeAddColumn(db, TABLE_WELLNESS, "body_battery_latest INTEGER NOT NULL DEFAULT 0");
+            safeAddColumn(db, TABLE_WELLNESS, "avg_stress INTEGER NOT NULL DEFAULT 0");
+            safeAddColumn(db, TABLE_WELLNESS, "steps INTEGER NOT NULL DEFAULT 0");
+            safeAddColumn(db, TABLE_WELLNESS, "sleep_deep_secs INTEGER NOT NULL DEFAULT 0");
+            safeAddColumn(db, TABLE_WELLNESS, "sleep_rem_secs INTEGER NOT NULL DEFAULT 0");
         }
     }
 
@@ -257,18 +273,68 @@ public class RunDatabaseHelper extends SQLiteOpenHelper {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         int count = 0;
+        String[] mergeCols = new String[]{
+                "vo2max", "resting_hr", "hrv", "sleep_secs", "sleep_score", "weight",
+                "body_battery_high", "body_battery_low", "body_battery_latest",
+                "avg_stress", "steps", "sleep_deep_secs", "sleep_rem_secs"
+        };
         try {
             for (WellnessEntry w : entries) {
                 if (!w.hasAnyData() || w.date.isEmpty()) continue;
+
+                double vo2 = w.vo2max;
+                double rhr = w.restingHr;
+                double hrv = w.hrv;
+                int sleepSecs = w.sleepSecs;
+                double sleepScore = w.sleepScore;
+                double weight = w.weight;
+                int bbHigh = w.bodyBatteryHigh;
+                int bbLow = w.bodyBatteryLow;
+                int bbLatest = w.bodyBatteryLatest;
+                int avgStress = w.avgStress;
+                int steps = w.steps;
+                int deepSecs = w.sleepDeepSecs;
+                int remSecs = w.sleepRemSecs;
+
+                // Lossless hybrid merge: preserve existing non-zero fields from Intervals.icu / Garmin Personal API
+                Cursor existing = db.query(TABLE_WELLNESS, mergeCols, "date = ? AND is_sample = 0",
+                        new String[]{w.date}, null, null, null);
+                try {
+                    if (existing.moveToFirst()) {
+                        if (vo2 <= 0.0) vo2 = existing.getDouble(0);
+                        if (rhr <= 0.0) rhr = existing.getDouble(1);
+                        if (hrv <= 0.0) hrv = existing.getDouble(2);
+                        if (sleepSecs <= 0) sleepSecs = existing.getInt(3);
+                        if (sleepScore <= 0.0) sleepScore = existing.getDouble(4);
+                        if (weight <= 0.0) weight = existing.getDouble(5);
+                        if (bbHigh <= 0) bbHigh = existing.getInt(6);
+                        if (bbLow <= 0) bbLow = existing.getInt(7);
+                        if (bbLatest <= 0) bbLatest = existing.getInt(8);
+                        if (avgStress <= 0) avgStress = existing.getInt(9);
+                        if (steps <= 0) steps = existing.getInt(10);
+                        if (deepSecs <= 0) deepSecs = existing.getInt(11);
+                        if (remSecs <= 0) remSecs = existing.getInt(12);
+                    }
+                } finally {
+                    existing.close();
+                }
+
                 ContentValues cv = new ContentValues();
                 cv.put("date", w.date);
-                cv.put("vo2max", w.vo2max);
-                cv.put("resting_hr", w.restingHr);
-                cv.put("hrv", w.hrv);
-                cv.put("sleep_secs", w.sleepSecs);
-                cv.put("sleep_score", w.sleepScore);
-                cv.put("weight", w.weight);
+                cv.put("vo2max", vo2);
+                cv.put("resting_hr", rhr);
+                cv.put("hrv", hrv);
+                cv.put("sleep_secs", sleepSecs);
+                cv.put("sleep_score", sleepScore);
+                cv.put("weight", weight);
                 cv.put("is_sample", w.isSample ? 1 : 0);
+                cv.put("body_battery_high", bbHigh);
+                cv.put("body_battery_low", bbLow);
+                cv.put("body_battery_latest", bbLatest);
+                cv.put("avg_stress", avgStress);
+                cv.put("steps", steps);
+                cv.put("sleep_deep_secs", deepSecs);
+                cv.put("sleep_rem_secs", remSecs);
                 db.insertWithOnConflict(TABLE_WELLNESS, null, cv, SQLiteDatabase.CONFLICT_REPLACE);
                 count++;
             }
@@ -300,6 +366,13 @@ public class RunDatabaseHelper extends SQLiteOpenHelper {
             int idxSleepScore = cursor.getColumnIndexOrThrow("sleep_score");
             int idxWeight = cursor.getColumnIndexOrThrow("weight");
             int idxSample = cursor.getColumnIndexOrThrow("is_sample");
+            int idxBbHigh = cursor.getColumnIndexOrThrow("body_battery_high");
+            int idxBbLow = cursor.getColumnIndexOrThrow("body_battery_low");
+            int idxBbLatest = cursor.getColumnIndexOrThrow("body_battery_latest");
+            int idxStress = cursor.getColumnIndexOrThrow("avg_stress");
+            int idxSteps = cursor.getColumnIndexOrThrow("steps");
+            int idxDeep = cursor.getColumnIndexOrThrow("sleep_deep_secs");
+            int idxRem = cursor.getColumnIndexOrThrow("sleep_rem_secs");
 
             while (cursor.moveToNext()) {
                 results.add(new WellnessEntry(
@@ -310,7 +383,14 @@ public class RunDatabaseHelper extends SQLiteOpenHelper {
                         cursor.getInt(idxSleepSecs),
                         cursor.getDouble(idxSleepScore),
                         cursor.getDouble(idxWeight),
-                        cursor.getInt(idxSample) == 1
+                        cursor.getInt(idxSample) == 1,
+                        cursor.getInt(idxBbHigh),
+                        cursor.getInt(idxBbLow),
+                        cursor.getInt(idxBbLatest),
+                        cursor.getInt(idxStress),
+                        cursor.getInt(idxSteps),
+                        cursor.getInt(idxDeep),
+                        cursor.getInt(idxRem)
                 ));
             }
         } finally {

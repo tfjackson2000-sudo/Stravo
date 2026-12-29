@@ -116,6 +116,10 @@ public class StatsCalculator {
         public double avgSleepScore;
         public double avgSleepHours;
         public double latestWeight;
+        public double avgBodyBatteryHigh;
+        public int latestBodyBattery;
+        public double avgStress;
+        public double avgSteps;
         public int entryCount;
     }
 
@@ -537,6 +541,12 @@ public class StatsCalculator {
         int sleepHrsCount = 0;
         double sleepScoreSum = 0.0;
         int sleepScoreCount = 0;
+        double bbHighSum = 0.0;
+        int bbHighCount = 0;
+        double stressSum = 0.0;
+        int stressCount = 0;
+        double stepsSum = 0.0;
+        int stepsCount = 0;
 
         if (periodEntries != null) {
             for (WellnessEntry w : periodEntries) {
@@ -571,6 +581,20 @@ public class StatsCalculator {
                 if (s.latestWeight <= 0.0 && w.weight > 20.0) {
                     s.latestWeight = w.weight;
                 }
+                int bb = w.getBestBodyBatteryMorning();
+                if (bb > 0) {
+                    if (s.latestBodyBattery <= 0) s.latestBodyBattery = w.getBestBodyBatteryCurrent() > 0 ? w.getBestBodyBatteryCurrent() : bb;
+                    bbHighSum += bb;
+                    bbHighCount++;
+                }
+                if (w.avgStress > 0) {
+                    stressSum += w.avgStress;
+                    stressCount++;
+                }
+                if (w.steps > 0) {
+                    stepsSum += w.steps;
+                    stepsCount++;
+                }
             }
         }
 
@@ -602,6 +626,9 @@ public class StatsCalculator {
         if (hrvCount > 0) s.avgHrv = hrvSum / hrvCount;
         if (sleepHrsCount > 0) s.avgSleepHours = sleepHrsSum / sleepHrsCount;
         if (sleepScoreCount > 0) s.avgSleepScore = sleepScoreSum / sleepScoreCount;
+        if (bbHighCount > 0) s.avgBodyBatteryHigh = bbHighSum / bbHighCount;
+        if (stressCount > 0) s.avgStress = stressSum / stressCount;
+        if (stepsCount > 0) s.avgSteps = stepsSum / stepsCount;
         return s;
     }
 
@@ -1010,6 +1037,13 @@ public class StatsCalculator {
                 sb.append(String.format(Locale.US, "Sleep: avg score %.0f | avg %.1f hrs/night\n",
                         ws.avgSleepScore, ws.avgSleepHours));
             }
+            if (ws.avgBodyBatteryHigh > 0 || ws.avgStress > 0 || ws.avgSteps > 0) {
+                List<String> gBits = new ArrayList<>();
+                if (ws.avgBodyBatteryHigh > 0) gBits.add(String.format(Locale.US, "Body Battery peak avg: %.0f/100", ws.avgBodyBatteryHigh));
+                if (ws.avgStress > 0) gBits.add(String.format(Locale.US, "Avg Stress: %.0f/100", ws.avgStress));
+                if (ws.avgSteps > 0) gBits.add(String.format(Locale.US, "Avg Steps: %,.0f/day", ws.avgSteps));
+                sb.append(String.join(" | ", gBits)).append("\n");
+            }
         }
 
         // Day-by-day recent Garmin wellness (last 14 days)
@@ -1022,11 +1056,23 @@ public class StatsCalculator {
                 if (w.sleepSecs > 3600) {
                     int h = w.sleepSecs / 3600;
                     int m = (w.sleepSecs % 3600) / 60;
-                    bits.add(String.format(Locale.US, "Sleep %dh%02dm%s", h, m,
-                            w.sleepScore > 0 ? String.format(Locale.US, " (score %.0f)", w.sleepScore) : ""));
+                    String stages = "";
+                    if (w.sleepDeepSecs > 0 || w.sleepRemSecs > 0) {
+                        stages = String.format(Locale.US, " [Deep %dm, REM %dm]", w.sleepDeepSecs / 60, w.sleepRemSecs / 60);
+                    }
+                    bits.add(String.format(Locale.US, "Sleep %dh%02dm%s%s", h, m,
+                            w.sleepScore > 0 ? String.format(Locale.US, " (score %.0f)", w.sleepScore) : "",
+                            stages));
                 } else if (w.sleepScore > 0) {
                     bits.add(String.format(Locale.US, "Sleep score %.0f", w.sleepScore));
                 }
+                if (w.hasBodyBattery()) {
+                    bits.add(String.format(Locale.US, "BB %d/%d",
+                            w.getBestBodyBatteryMorning(),
+                            w.bodyBatteryLow > 0 ? w.bodyBatteryLow : w.getBestBodyBatteryCurrent()));
+                }
+                if (w.avgStress > 0) bits.add("Stress " + w.avgStress);
+                if (w.steps > 0) bits.add(String.format(Locale.US, "%,d steps", w.steps));
                 if (w.hrv > 0) bits.add(String.format(Locale.US, "HRV %.0f ms", w.hrv));
                 if (w.restingHr > 25) bits.add(String.format(Locale.US, "RHR %.0f", w.restingHr));
                 if (w.vo2max > 15) bits.add(String.format(Locale.US, "VO2 %.1f", w.vo2max));
@@ -1256,8 +1302,17 @@ public class StatsCalculator {
                     if (w.sleepSecs > 3600) {
                         sb.append(String.format(Locale.US, "Sleep: %dh %02dm", w.sleepSecs / 3600, (w.sleepSecs % 3600) / 60));
                         if (w.sleepScore > 0) sb.append(String.format(Locale.US, " (Score %.0f/100)", w.sleepScore));
+                        if (w.sleepDeepSecs > 0 || w.sleepRemSecs > 0) {
+                            sb.append(String.format(Locale.US, " [Deep %dm, REM %dm]", w.sleepDeepSecs / 60, w.sleepRemSecs / 60));
+                        }
                         sb.append("\n");
                     }
+                    if (w.hasBodyBattery()) {
+                        sb.append(String.format(Locale.US, "Body Battery: High %d / Low %d / Latest %d\n",
+                                w.bodyBatteryHigh, w.bodyBatteryLow, w.bodyBatteryLatest));
+                    }
+                    if (w.avgStress > 0) sb.append("Avg Stress: ").append(w.avgStress).append("/100\n");
+                    if (w.steps > 0) sb.append(String.format(Locale.US, "Daily Steps: %,d\n", w.steps));
                     if (w.hrv > 0) sb.append(String.format(Locale.US, "Overnight HRV: %.0f ms\n", w.hrv));
                     if (w.restingHr > 25) sb.append(String.format(Locale.US, "Resting HR: %.0f bpm\n", w.restingHr));
                     if (w.vo2max > 15) sb.append(String.format(Locale.US, "VO2 Max: %.1f\n", w.vo2max));
