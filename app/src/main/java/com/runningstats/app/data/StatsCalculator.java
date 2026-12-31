@@ -360,8 +360,8 @@ public class StatsCalculator {
         for (int i = 0; i < 4; i++) {
             wa.tempBands.add(summarizeWeatherBucket(labels[i], shortLabels[i], tempGroups[i]));
         }
-        wa.calmStat = summarizeWeatherBucket(useMiles ? "Calm (<12 mph)" : "Calm (<20 km/h)", "Calm", calmRuns);
-        wa.windyStat = summarizeWeatherBucket(useMiles ? "Windy (12+ mph)" : "Windy (20+ km/h)", "Windy", windyRuns);
+        wa.calmStat = summarizeWeatherBucket("Calm (<12 mph)", "Calm", calmRuns);
+        wa.windyStat = summarizeWeatherBucket("Windy (12+ mph)", "Windy", windyRuns);
         wa.dryStat = summarizeWeatherBucket("Dry", "Dry", dryRuns);
         wa.wetStat = summarizeWeatherBucket("Rainy", "Rain", wetRuns);
         return wa;

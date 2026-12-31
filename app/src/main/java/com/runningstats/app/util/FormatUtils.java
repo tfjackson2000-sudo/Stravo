@@ -96,9 +96,6 @@ public class FormatUtils {
 
     public static String formatWind(double windKmh, boolean useMiles) {
         if (windKmh < 0.0) return "--";
-        if (useMiles) {
-            return String.format(Locale.US, "%.0f mph", windKmh * 0.621371);
-        }
-        return String.format(Locale.US, "%.0f km/h", windKmh);
+        return String.format(Locale.US, "%.0f mph", windKmh * 0.621371);
     }
 }

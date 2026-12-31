@@ -151,8 +151,7 @@
 
   function fmtWind(windKmh) {
     if (typeof windKmh !== "number" || windKmh < 0) return "--";
-    if (state.prefs.useMiles) return `${Math.round(windKmh * 0.621371)} mph`;
-    return `${Math.round(windKmh)} km/h`;
+    return `${Math.round(windKmh * 0.621371)} mph`;
   }
 
   function runEfficiency(r) {
@@ -357,8 +356,8 @@
     return {
       count,
       tempBands: tGroups.map((g, i) => summarizeWeatherGroup(labels[i], shorts[i], g)),
-      calm: summarizeWeatherGroup(mi ? "Calm (<12 mph)" : "Calm (<20 km/h)", "Calm", calm),
-      windy: summarizeWeatherGroup(mi ? "Windy (12+ mph)" : "Windy (20+ km/h)", "Windy", windy),
+      calm: summarizeWeatherGroup("Calm (<12 mph)", "Calm", calm),
+      windy: summarizeWeatherGroup("Windy (12+ mph)", "Windy", windy),
       dry: summarizeWeatherGroup("Dry", "Dry", dry),
       wet: summarizeWeatherGroup("Rainy", "Rain", wet)
     };
