@@ -36,13 +36,15 @@ public class WeatherClient {
         public final double minTempC;
         public final double maxTempC;
         public final double windKmh;
+        public final double gustKmh;
         public final int rainChancePct;
 
-        public TodayForecast(double currentTempC, double minTempC, double maxTempC, double windKmh, int rainChancePct) {
+        public TodayForecast(double currentTempC, double minTempC, double maxTempC, double windKmh, double gustKmh, int rainChancePct) {
             this.currentTempC = currentTempC;
             this.minTempC = minTempC;
             this.maxTempC = maxTempC;
             this.windKmh = windKmh;
+            this.gustKmh = gustKmh;
             this.rainChancePct = rainChancePct;
         }
     }
@@ -69,8 +71,8 @@ public class WeatherClient {
             String url = String.format(
                     Locale.US,
                     "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
-                            + "&current=temperature_2m,wind_speed_10m"
-                            + "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max"
+                            + "&current=temperature_2m,wind_speed_10m,wind_gusts_10m"
+                            + "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max"
                             + "&wind_speed_unit=kmh&timezone=auto&forecast_days=2",
                     lat, lon
             );
@@ -84,16 +86,19 @@ public class WeatherClient {
             JSONArray minArr = daily.optJSONArray("temperature_2m_min");
             JSONArray rainArr = daily.optJSONArray("precipitation_probability_max");
             JSONArray windMaxArr = daily.optJSONArray("wind_speed_10m_max");
+            JSONArray gustMaxArr = daily.optJSONArray("wind_gusts_10m_max");
 
             double curTemp = current != null ? current.optDouble("temperature_2m", RunActivity.NO_WEATHER) : RunActivity.NO_WEATHER;
             double curWind = current != null ? current.optDouble("wind_speed_10m", -1.0) : -1.0;
+            double curGust = current != null ? current.optDouble("wind_gusts_10m", -1.0) : -1.0;
 
             double t0Max = optDoubleAt(maxArr, 0, curTemp);
             double t0Min = optDoubleAt(minArr, 0, curTemp);
             double t0Cur = curTemp > -90.0 ? curTemp : (t0Max + t0Min) / 2.0;
             double t0Wind = curWind >= 0 ? curWind : optDoubleAt(windMaxArr, 0, -1.0);
+            double t0Gust = curGust >= 0 ? curGust : optDoubleAt(gustMaxArr, 0, -1.0);
             int t0Rain = (rainArr != null && rainArr.length() > 0 && !rainArr.isNull(0)) ? rainArr.optInt(0, -1) : -1;
-            TodayForecast todayFc = t0Cur > -90.0 ? new TodayForecast(t0Cur, t0Min, t0Max, t0Wind, t0Rain) : null;
+            TodayForecast todayFc = t0Cur > -90.0 ? new TodayForecast(t0Cur, t0Min, t0Max, t0Wind, t0Gust, t0Rain) : null;
 
             TodayForecast tomorrowFc = null;
             if (maxArr != null && maxArr.length() > 1 && minArr != null && minArr.length() > 1) {
@@ -102,8 +107,9 @@ public class WeatherClient {
                 if (t1Max > -90.0 && t1Min > -90.0) {
                     double t1Mid = (t1Max + t1Min) / 2.0;
                     double t1Wind = optDoubleAt(windMaxArr, 1, -1.0);
+                    double t1Gust = optDoubleAt(gustMaxArr, 1, -1.0);
                     int t1Rain = (rainArr != null && rainArr.length() > 1 && !rainArr.isNull(1)) ? rainArr.optInt(1, -1) : -1;
-                    tomorrowFc = new TodayForecast(t1Mid, t1Min, t1Max, t1Wind, t1Rain);
+                    tomorrowFc = new TodayForecast(t1Mid, t1Min, t1Max, t1Wind, t1Gust, t1Rain);
                 }
             }
             return new TwoDayForecast(todayFc, tomorrowFc);

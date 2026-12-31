@@ -319,7 +319,12 @@ public class MorningReportNotifier {
             data.todayWeatherHeadline = FormatUtils.formatTemp(tf.currentTempC, useMiles)
                     + " (" + FormatUtils.formatTemp(tf.minTempC, useMiles) + "–" + FormatUtils.formatTemp(tf.maxTempC, useMiles) + ")";
             StringBuilder wx = new StringBuilder();
-            if (tf.windKmh >= 0) wx.append("Wind ").append(FormatUtils.formatWind(tf.windKmh, useMiles));
+            if (tf.windKmh >= 0) {
+                wx.append("Wind ").append(FormatUtils.formatWind(tf.windKmh, useMiles));
+                if (tf.gustKmh >= 0) {
+                    wx.append(" (gusts ").append(FormatUtils.formatWind(tf.gustKmh, useMiles)).append(")");
+                }
+            }
             if (tf.rainChancePct >= 0) {
                 if (wx.length() > 0) wx.append(" • ");
                 wx.append("Rain ").append(tf.rainChancePct).append("%");
@@ -463,7 +468,12 @@ public class MorningReportNotifier {
             data.tomorrowWeatherHeadline = FormatUtils.formatTemp(tm.minTempC, useMiles)
                     + " – " + FormatUtils.formatTemp(tm.maxTempC, useMiles);
             StringBuilder twx = new StringBuilder();
-            if (tm.windKmh >= 0) twx.append("Max wind ").append(FormatUtils.formatWind(tm.windKmh, useMiles));
+            if (tm.windKmh >= 0) {
+                twx.append("Wind ").append(FormatUtils.formatWind(tm.windKmh, useMiles));
+                if (tm.gustKmh >= 0) {
+                    twx.append(" (gusts ").append(FormatUtils.formatWind(tm.gustKmh, useMiles)).append(")");
+                }
+            }
             if (tm.rainChancePct >= 0) {
                 if (twx.length() > 0) twx.append(" • ");
                 twx.append("Rain chance ").append(tm.rainChancePct).append("%");
@@ -584,8 +594,8 @@ public class MorningReportNotifier {
         if (fc.rainChancePct >= 55) {
             return "Kit tip: High chance of rain — cap and light water-resistant layer.";
         }
-        if (fc.windKmh >= 24) {
-            return "Kit tip: Breezy conditions — windbreaker helpful, expect slightly higher HR into headwinds.";
+        if (fc.windKmh >= 24 || fc.gustKmh >= 40) {
+            return "Kit tip: Breezy / gusty conditions — windbreaker helpful, expect slightly higher HR into headwinds.";
         }
         if (fc.currentTempC < 6.0) {
             return "Kit tip: Cold air — long sleeves, gloves, and warm-up slowly.";
